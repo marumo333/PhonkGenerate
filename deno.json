@@ -1,0 +1,10 @@
+{
+  "imports": { "zod": "npm:zod@4.6.7" },
+  "unstable": ["sloppy-imports"],
+  "exclude": ["vendor"],
+  "fmt": { "lineWidth": 120 },
+  "tasks": {
+    "phonk": "deno run --allow-read --allow-write=out --allow-run=say src/cli.ts",
+    "test": "deno test --allow-read tests"
+  }
+}

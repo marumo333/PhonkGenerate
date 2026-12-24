@@ -1,0 +1,3 @@
+[submodule "vendor/smallbang"]
+	path = vendor/smallbang
+	url = https://github.com/mshafiey/smallbang.git

@@ -1,0 +1,65 @@
+# PhonkGenerate
+
+日本語と英語の声が入った Phonk を、手元のパソコンだけで作るツールです。短い楽譜（JSON）を書くと、検査してから WAV にします。音楽生成 AI は使いません。
+
+設計の理由と、まだできていないことは [design.md](design.md) にあります。
+
+## 使い方
+
+必要なもの: macOS（声の生成に `say` を使うため）、[Deno](https://deno.com/) 2
+
+```bash
+git clone --recurse-submodules https://github.com/marumo333/PhonkGenerate.git
+```
+
+```bash
+cd PhonkGenerate && deno task phonk render songs/midnight-run.json out/midnight-run.wav
+```
+
+| コマンド | すること |
+|---|---|
+| `deno task phonk check 曲.json` | 楽譜だけを検査 |
+| `deno task phonk render 曲.json out/曲.wav` | 声を用意して WAV と `.track` を書き出す |
+| `deno task phonk schema` | LLM に渡す JSON Schema を表示 |
+| `deno task test` | テスト |
+
+## 楽譜
+
+全体の例は [songs/midnight-run.json](songs/midnight-run.json)、すべての項目は [src/schema.ts](src/schema.ts) にあります。
+
+```json
+"voices": {
+  "tomaranai": {
+    "language": "japanese", "text": "もう止まらない", "reading": "もうとまらない",
+    "gender": "male", "pitch": "low", "effort": "shout", "volume": 0.9, "drive": 0.5
+  }
+}
+```
+
+```json
+"shouts": [{ "voice": "tomaranai", "bar": 1, "step": 1, "every": 4, "stutter": 3, "shift": -3 }]
+```
+
+これで、1 小節目から 4 小節ごとに、頭を 3 回刻み、3 半音下げて鳴ります。
+
+間違いは、場所を示して止まります。
+
+```
+誤り  sections.1.shouts.0.voice: 「tomarana」という声はない
+```
+
+自分の声や音声モデルの声を使うには、16bit の WAV を `out/voices/tomaranai.wav` のように、声の名前で置きます。
+
+## 声のベンチマーク
+
+numpy と scipy が入った Python 3 と、`swiftc` が必要です。
+
+```bash
+python3 bench/bench.py say
+```
+
+## 利用上の注意
+
+- 音源の [smallBANG](https://github.com/mshafiey/smallbang) は MIT ライセンスです。
+- macOS 内蔵の声で作った曲を公開したり商用に使ったりする前に、Apple の利用条件を確認してください。
+- 他人の歌詞や録音を使う場合は、権利者の許可が必要です。

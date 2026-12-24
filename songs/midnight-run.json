@@ -1,0 +1,96 @@
+{
+  "title": "Midnight Run",
+  "bpm": 140,
+  "key": "G minor",
+  "seed": 7,
+  "riffs": {
+    "call": "G5 . . G5 . . A#5 . G5 . . F5 . . D5 .",
+    "answer": "G5 . . G5 . . C6 . A#5 . . G5 . . F#5 .",
+    "rise": "G5 . . G5 . . A#5 . D6 . . C6 . . A#5 .",
+    "fall": "G5 . A#5 . G5 . F5 . D5 . . F5 . F#5 . ."
+  },
+  "voices": {
+    "tomaranai": {
+      "language": "japanese",
+      "text": "もう止まらない",
+      "reading": "もうとまらない",
+      "gender": "male",
+      "pitch": "low",
+      "effort": "shout",
+      "volume": 0.9,
+      "drive": 0.5
+    },
+    "yoru": {
+      "language": "japanese",
+      "text": "夜を走れ",
+      "reading": "よるをはしれ",
+      "gender": "female",
+      "pitch": "high",
+      "effort": "soft",
+      "volume": 0.7,
+      "drive": 0.1
+    },
+    "run": {
+      "language": "english",
+      "text": "Run with me",
+      "gender": "male",
+      "pitch": "low",
+      "effort": "shout",
+      "volume": 0.9,
+      "drive": 0.6
+    },
+    "midnight": {
+      "language": "english",
+      "text": "Midnight",
+      "gender": "female",
+      "pitch": "high",
+      "effort": "soft",
+      "volume": 0.7,
+      "drive": 0.1
+    }
+  },
+  "sections": [
+    {
+      "name": "intro",
+      "bars": 4,
+      "drums": "hats",
+      "cowbell": ["call", "answer"],
+      "pad": ["G2", "G2", "D#2", "F2"],
+      "shouts": [{ "voice": "yoru", "bar": 2, "step": 1 }, { "voice": "midnight", "bar": 4, "step": 5 }]
+    },
+    {
+      "name": "drop",
+      "bars": 8,
+      "drums": "drift",
+      "fillEvery": 4,
+      "bass": { "pattern": "bounce", "roots": ["G1", "G1", "D#1", "F1"] },
+      "cowbell": ["call", "answer", "rise", "fall"],
+      "pad": ["G2", "G2", "D#2", "F2"],
+      "shouts": [
+        { "voice": "tomaranai", "bar": 1, "step": 1, "every": 4, "stutter": 3, "shift": -3 },
+        { "voice": "run", "bar": 3, "step": 1, "every": 4, "stutter": 2, "shift": -2 }
+      ]
+    },
+    {
+      "name": "break",
+      "bars": 2,
+      "cowbell": ["call"],
+      "pad": ["G2", "D#2"],
+      "shouts": [{ "voice": "yoru", "bar": 1, "step": 1 }]
+    },
+    {
+      "name": "final",
+      "bars": 4,
+      "drums": "drive",
+      "fillEvery": 4,
+      "bass": { "pattern": "drive", "roots": ["G1", "G1", "D#1", "F1"] },
+      "cowbell": ["rise", "fall"],
+      "pad": ["G2", "D#2"],
+      "shouts": [
+        { "voice": "tomaranai", "bar": 1, "step": 1, "stutter": 3, "shift": -3 },
+        { "voice": "run", "bar": 3, "step": 1, "stutter": 4, "shift": -2 }
+      ]
+    }
+  ],
+  "arrange": ["intro", "drop", "break", "final"]
+}
