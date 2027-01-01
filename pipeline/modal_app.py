@@ -49,9 +49,8 @@ app = modal.App("phonkgenerate-train")
 image = (
     modal.Image.debian_slim(python_version="3.13")
     .apt_install("ffmpeg", "g++")
-    # torch は大きいので先の層にする。残りは sha256 で固定した lock から入れる。
-    # torch が要る依存は、この最初の層で torch==2.16.0 と一緒に入る。
-    .pip_install("torch==2.16.0")
+    # torch は大きいので先の層にする。CUDA の依存を含め、sha256 で固定した lock から入れる。
+    .pip_install_from_requirements("requirements-torch.lock", extra_options="--require-hashes --no-deps")
     .pip_install_from_requirements("requirements.lock", extra_options="--require-hashes --no-deps")
     .add_local_python_source("pipeline")
     # add_local_python_source は .py だけを載せる。スキーマと評価セットは明示する。

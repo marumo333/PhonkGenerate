@@ -21,7 +21,4 @@ for id in "${IGNORED[@]}"; do
 done
 
 python3 -m pip_audit -r requirements.lock --require-hashes --disable-pip "${args[@]}"
-torch_pin="$(mktemp)"
-trap 'rm -f "$torch_pin"' EXIT
-echo "torch==2.16.0" > "$torch_pin"
-python3 -m pip_audit -r "$torch_pin" --no-deps --disable-pip
+python3 -m pip_audit -r requirements-torch.lock --require-hashes --disable-pip

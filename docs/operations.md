@@ -50,7 +50,8 @@
   `uv pip compile requirements.txt --generate-hashes --no-deps --python-version 3.13 --universal -o requirements.lock`
 - CI は `scripts/pip_audit.sh`（pip-audit）と CodeQL（Python）も走らせる。
 - pip-audit で受け入れている指摘は、`transformers` 4.57.6 の 7 件だけである。修正版は 5 系で、曲プラン LLM のトークナイザと読み込みを Modal で確かめ直す必要がある。ここで読むモデルは名指しの公開元のものに限り、`Trainer`、`trust_remote_code`、`custom_generate`、`transformers serve` は使わない。5 系への移行は、曲プラン LLM の予行演習とまとめて行う。
-- Modal の像は、torch 2.16.0 を入れたあと、同じ `requirements.lock` を `--require-hashes --no-deps` で入れる。
+- Modal の像は、`requirements-torch.lock`（torch 2.16.0 と CUDA の依存）を入れたあと、同じ `requirements.lock` を入れる。どちらも `--require-hashes --no-deps`。torch の lock は、`torch==2.16.0` の 1 行を書いた `torch.in` から次で作り直す。
+  `uv pip compile torch.in --constraint requirements.txt --generate-hashes --python-version 3.13 --python-platform x86_64-manylinux_2_28 -o requirements-torch.lock`
 - 手元では次で入れる。
 
 ```bash

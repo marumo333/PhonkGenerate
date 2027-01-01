@@ -36,6 +36,13 @@ def main() -> None:
     if wanted != locked:
         differ = sorted(name for name in wanted.keys() | locked.keys() if wanted.get(name) != locked.get(name))
         bad.append("requirements.lock が requirements.txt と違う: " + ", ".join(differ))
+    # Modal の torch の層は別の lock。両方にある依存は、同じ版にする。
+    gpu = locked_versions((ROOT / "requirements-torch.lock").read_text(encoding="utf-8"))
+    if gpu.get("torch") != "2.16.0":
+        bad.append("requirements-torch.lock の torch が 2.16.0 でない")
+    clash = sorted(name for name in gpu.keys() & wanted.keys() if gpu[name] != wanted[name])
+    if clash:
+        bad.append("requirements-torch.lock が requirements.txt と違う: " + ", ".join(clash))
     for raw in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
