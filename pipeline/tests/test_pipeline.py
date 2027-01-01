@@ -29,6 +29,9 @@ class RightsTest(unittest.TestCase):
     def test_cc0_is_commercial(self):
         self.assertEqual(assign_split(license_id="CC0-1.0"), COMMERCIAL)
 
+    def test_tsukuyomi_terms_are_commercial(self):
+        self.assertEqual(assign_split(license_id="tsukuyomi-utau-terms"), COMMERCIAL)
+
     def test_commercial_list_rejects_noncommercial(self):
         with self.assertRaises(ValueError):
             assert_commercial_clean([{"id": "x", "split": NONCOMMERCIAL}])

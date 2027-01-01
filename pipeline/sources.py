@@ -92,6 +92,10 @@ TSUKUYOMI_ZIP = {
     "id": "tsukuyomi-utau",
     "url": "https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip",
     "page": "https://tyc.rei-yumesaki.net/material/utau/",
-    "license": "self-made",
-    "note": "公式ページは商用利用も OK と書く。学習への利用は、文書の決定に従う。",
+    "terms": "https://tyc.rei-yumesaki.net/material/utau/terms/",
+    "license": "tsukuyomi-utau-terms",
+    "sha256": "50dfc445c8fb65c441c56f47c038c54d48ce6aeacd5d0b783b854ed10c3701b3",
+    "bytes": 382922630,
+    "redistribution": "forbidden",
+    "note": "商用利用は可。再配布は、公式が落ちて連絡も半年取れない場合を除き、メール相談が要る。リポジトリには入れない。声質が出るモデルの公開はクレジットと規約の継承が条件。",
 }

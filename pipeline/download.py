@@ -15,7 +15,7 @@ from pipeline.freesound import (
 )
 from pipeline.manifest import load_manifest, save_manifest, sha256_file, upsert
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assign_split
-from pipeline.sources import BLOCKED_SOURCES, FMA_TRACKS, FREESOUND_SOUNDS, LEM_META, PDMX_ARCHIVE
+from pipeline.sources import BLOCKED_SOURCES, FMA_TRACKS, FREESOUND_SOUNDS, LEM_META, PDMX_ARCHIVE, TSUKUYOMI_ZIP
 
 
 def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
@@ -211,3 +211,58 @@ def download_pdmx_archive(root: Path) -> dict:
     )
     save_manifest(manifest_path, manifest)
     return manifest
+
+
+def download_tsukuyomi(root: Path) -> dict:
+    """公式 zip を実行時に取り、展開する。再配布が許されていないので git には入れない。"""
+    import zipfile
+
+    manifest_path = root / "manifest.json"
+    manifest = load_manifest(manifest_path)
+    archive = root / "archives" / "tyc-utau.zip"
+    digest = fetch(TSUKUYOMI_ZIP["url"], archive, TSUKUYOMI_ZIP["sha256"])
+    dest = root / "commercial" / "tsukuyomi"
+    marker = dest / ".extracted"
+    if not marker.exists():
+        dest.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as zipped:
+            for info in zipped.infolist():
+                name = info.filename
+                try:
+                    name = name.encode("cp437").decode("cp932")
+                except UnicodeError:
+                    pass
+                target = dest / name
+                if name.endswith("/"):
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(zipped.read(info))
+        marker.write_text(digest + "\n", encoding="utf-8")
+    upsert(
+        manifest,
+        {
+            "id": TSUKUYOMI_ZIP["id"],
+            "source_url": TSUKUYOMI_ZIP["url"],
+            "page": TSUKUYOMI_ZIP["page"],
+            "terms": TSUKUYOMI_ZIP["terms"],
+            "license": TSUKUYOMI_ZIP["license"],
+            "sha256": digest,
+            "path": str(dest.relative_to(root)),
+            "split": assign_split(license_id=TSUKUYOMI_ZIP["license"]),
+            "stage": 4,
+            "status": "downloaded",
+            "redistribution": TSUKUYOMI_ZIP["redistribution"],
+            "note": TSUKUYOMI_ZIP["note"],
+        },
+    )
+    save_manifest(manifest_path, manifest)
+    return manifest
+
+
+def tsukuyomi_voicebank(root: Path) -> Path:
+    base = root / "commercial" / "tsukuyomi"
+    matches = [path for path in base.iterdir() if path.is_dir() and (path / "prefix.map").exists()]
+    if len(matches) != 1:
+        raise FileNotFoundError("つくよみちゃんの音源フォルダが 1 つに定まらない")
+    return matches[0]

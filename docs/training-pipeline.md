@@ -58,11 +58,16 @@ APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自�
 
 権利がはっきりしない楽譜は拒否する。品質ゲートに落ちた WAV は学習に入れない。各バッチから約 10 本を人が聴く。この作業ではその聴取はしていない。
 
-音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。2027-01-01 に取得した大きさは 382,922,630 バイト。zip のファイル名は Shift_JIS。
+音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。2027-01-01 に取得した大きさは 382,922,630 バイト。SHA-256 は `50dfc445c8fb65c441c56f47c038c54d48ce6aeacd5d0b783b854ed10c3701b3`。zip のファイル名は Shift_JIS。
+
+再配布は、公式の配布が止まり連絡も半年取れない場合を除き、メール相談が要る。音源はリポジトリに入れない。実行時に取る。台帳には規約 URL と `redistribution: forbidden` を書く。
 
 ```bash
-python3 -m pipeline render-tsukuyomi --ust 曲.ust --voicebank 音源フォルダ --wav out.wav --score-kind self-made
+python3 -m pipeline download-tsukuyomi --root data
+python3 -m pipeline render-tsukuyomi --root data --score-kind self-made
 ```
+
+既定の楽譜は `pipeline/fixtures/tsukuyomi-smoke.ust`。4 小節、日本語、音高は 64 から 71。WAV と同じ場所に `.labels.json` を書く。2027-01-01 の測定では、pYIN の最大誤差は 60 cent、中央値は 25 cent。
 
 ## Modal での段階 1
 

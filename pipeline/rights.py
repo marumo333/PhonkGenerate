@@ -12,6 +12,7 @@ COMMERCIAL_LICENSES = {
     "CC-BY-SA-4.0",
     "MIT",
     "self-made",
+    "tsukuyomi-utau-terms",
 }
 
 

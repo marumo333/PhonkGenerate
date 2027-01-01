@@ -20,10 +20,10 @@ def _bank(directory: Path) -> Path:
     audio = (0.2 * np.sin(2 * np.pi * 440.0 * time)).astype(np.float32)
     write_wav(bank / "a.wav", audio, sample_rate)
     (bank / "oto.ini").write_text(
-        "a.wav=- あ_G4,0,50,-400,20,10\n",
+        "a.wav=- あ,0,50,-400,20,10\n",
         encoding="utf-8",
     )
-    (bank / "prefix.map").write_text("A4\t\t_G4\n", encoding="utf-8")
+    (bank / "prefix.map").write_text("", encoding="utf-8")
     return bank
 
 
@@ -46,8 +46,12 @@ class RenderTest(unittest.TestCase):
             report = judge_render(wav, labels, pitch_tol_cents=100.0)
             self.assertGreater(report["rms"], 0.0)
             self.assertLess(abs(report["wav_sec"] - labels["duration_sec"]), 0.05)
+            self.assertIsNotNone(report["pitch_abs_cents_max"])
+            self.assertLessEqual(report["pitch_abs_cents_max"], 100.0)
+            self.assertTrue(report["ok"], report["reasons"])
             labels_only = labels_from_ust(ust, "self-made")
             self.assertEqual(labels_only["labels"][0]["note"], 69)
+            self.assertEqual(labels_only["labels"][0]["phoneme"], "- あ")
 
 
 if __name__ == "__main__":
