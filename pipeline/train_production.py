@@ -80,24 +80,28 @@ def rhythm_report(root: Path, items: list[dict]) -> dict:
     rows = []
     passed = True
     for item in judged:
-        path = root / item["path"]
-        audio = decode_mono(path, SAMPLE_RATE)
-        tempo, beats = detect_tempo_beats(audio, SAMPLE_RATE)
-        reference = np.asarray(item["ref_beats"], dtype=np.float64)
-        f_measure = beat_f_measure(reference, beats)
-        tempo_error = abs(float(tempo) - float(item["ref_bpm"]))
-        ok = f_measure >= BEAT_F_MIN and tempo_error <= TEMPO_ERR_MAX
+        row = {"id": item.get("id"), "ref_bpm": item.get("ref_bpm"), "passed": False}
+        try:
+            path = root / item["path"]
+            audio = decode_mono(path, SAMPLE_RATE)
+            tempo, beats = detect_tempo_beats(audio, SAMPLE_RATE)
+            reference = np.asarray(item["ref_beats"], dtype=np.float64)
+            f_measure = beat_f_measure(reference, beats)
+            tempo_error = abs(float(tempo) - float(item["ref_bpm"]))
+            ok = f_measure >= BEAT_F_MIN and tempo_error <= TEMPO_ERR_MAX
+            row.update(
+                {
+                    "tempo": tempo,
+                    "tempo_error": tempo_error,
+                    "beat_f": f_measure,
+                    "passed": ok,
+                }
+            )
+        except Exception as error:
+            ok = False
+            row["error"] = f"{type(error).__name__}: {error}"
         passed = passed and ok
-        rows.append(
-            {
-                "id": item.get("id"),
-                "ref_bpm": item["ref_bpm"],
-                "tempo": tempo,
-                "tempo_error": tempo_error,
-                "beat_f": f_measure,
-                "passed": ok,
-            }
-        )
+        rows.append(row)
     return {
         "items": rows,
         "passed": passed,

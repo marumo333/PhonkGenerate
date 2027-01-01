@@ -74,12 +74,53 @@ def require_pinned() -> dict[str, str]:
     return found
 
 
+BEAT_HOP = 512
+
+
+def _pad_audio_for_beats(audio: np.ndarray, sample_rate: int, hop_length: int = BEAT_HOP) -> np.ndarray:
+    """hop の倍数まで伸ばし、平滑窓がオンセット包絡より長いときはさらに伸ばす。
+
+    librosa 1.1.0 の beat_track は、窓が包絡より長いと
+    ``cannot assign slice of shape`` で落ちる。末尾の無音を足すだけで、先頭は動かさない。
+    """
+    import librosa
+
+    padded = np.asarray(audio, dtype=np.float32)
+    if padded.size == 0:
+        return padded
+    remainder = padded.size % hop_length
+    if remainder:
+        padded = np.pad(padded, (0, hop_length - remainder))
+    for _ in range(16):
+        envelope = librosa.onset.onset_strength(y=padded, sr=sample_rate, hop_length=hop_length)
+        if not np.any(envelope):
+            return padded
+        tempo = float(
+            np.atleast_1d(
+                librosa.feature.tempo(onset_envelope=envelope, sr=sample_rate, hop_length=hop_length)
+            )[0]
+        )
+        if tempo <= 0:
+            return padded
+        frames_per_beat = float(np.round((sample_rate / hop_length) * 60.0 / tempo))
+        window = int(2 * frames_per_beat + 1)
+        if envelope.size >= window:
+            return padded
+        missing = window - int(envelope.size) + 1
+        padded = np.pad(padded, (0, missing * hop_length))
+    return padded
+
+
 def detect_tempo_beats(audio: np.ndarray, sample_rate: int) -> tuple[float, np.ndarray]:
     require_pinned()
     import librosa
 
-    tempo, beats = librosa.beat.beat_track(y=np.asarray(audio, dtype=np.float32), sr=sample_rate, units="time")
-    return float(np.atleast_1d(tempo)[0]), np.asarray(beats, dtype=np.float64)
+    prepared = _pad_audio_for_beats(audio, sample_rate)
+    tempo, beats = librosa.beat.beat_track(y=prepared, sr=sample_rate, hop_length=BEAT_HOP, units="time")
+    limit = np.asarray(audio).size / float(sample_rate)
+    beat_times = np.asarray(beats, dtype=np.float64)
+    beat_times = beat_times[beat_times < limit]
+    return float(np.atleast_1d(tempo)[0]), beat_times
 
 
 def detect_pitch(audio: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:
