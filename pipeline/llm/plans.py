@@ -52,12 +52,12 @@ VERSE_LINES = {
 
 
 _KEY_NAME = "(?:" + "|".join(sorted(map(re.escape, [*FLAT_TO_SHARP, *KEYS]), key=len, reverse=True)) + ")"
-# Am や C#m の m は短調。
-_SHORT_MINOR = re.compile(rf"(?<![A-Za-z])({_KEY_NAME})m(?![A-Za-z])")
+# 「キーは Am」の m は短調。コードの並びの Am は数えないので、キーの後だけを読む。
+_KEY_LABEL = r"キー\s*(?:は|が|を|の|:|=)?\s*(?<![A-Za-z])"
+_LABELLED_MINOR = re.compile(rf"{_KEY_LABEL}{_KEY_NAME}m(?![A-Za-z])")
 _KEY_PATTERNS = (
-    re.compile(rf"キー\s*(?:は|が|を|の|:|=)?\s*(?<![A-Za-z])({_KEY_NAME})(?=m(?![A-Za-z])|(?![A-Za-z#♭]))"),
+    re.compile(rf"{_KEY_LABEL}({_KEY_NAME})(?=m(?![A-Za-z])|(?![A-Za-z#♭]))"),
     re.compile(rf"(?<![A-Za-z])({_KEY_NAME})\s*(?:マイナー|メジャー|minor(?![a-z])|major(?![a-z]))"),
-    _SHORT_MINOR,
 )
 
 
@@ -72,10 +72,12 @@ def stated_modes(text: str) -> set[str]:
     """文に書いた旋法。"""
     text = _plain(text)
     modes = set()
-    if "マイナー" in text or _SHORT_MINOR.search(text):
+    if "マイナー" in text:
         modes.add("minor")
     if "メジャー" in text:
         modes.add("major")
+    elif _LABELLED_MINOR.search(text):
+        modes.add("minor")
     return modes
 
 

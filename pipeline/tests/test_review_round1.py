@@ -533,13 +533,33 @@ class RoundFourTest(unittest.TestCase):
 
         plan = make_plan("140BPMのAマイナーのインスト、ボーカルなし")
         self.assertEqual((plan["bpm"], plan["key"], plan["mode"]), (140, "A", "minor"))
-        for request in ("キーはAm、BPM140のインスト", "Amのインスト", "ＢＰＭ１４０でキーをAにしたインスト", "DMで送るBPM=140のインスト"):
+        for request in ("キーはAm、BPM140のインスト", "ＢＰＭ１４０でキーをAにしたインスト", "DMで送るBPM=140のインスト"):
             self.assertEqual(check_pair(request, plan), [], request)
-        for request in ("キーはCm、インスト", "キーはC#mでインスト", "Cmのインスト", "キーをCにしたインスト"):
+        for request in ("キーはCm、インスト", "キーはC#mでインスト", "キーをCにしたインスト"):
             self.assertIn("key-mismatch", check_pair(request, plan), request)
         for request in ("ＢＰＭ１２０のインスト", "BPM=120のインスト"):
             self.assertIn("bpm-mismatch", check_pair(request, plan), request)
-        self.assertIn("mode-mismatch", check_pair("Amのインスト", {**plan, "mode": "major"}))
+        self.assertIn("mode-mismatch", check_pair("キーはAmのインスト", {**plan, "mode": "major"}))
+
+    def test_chord_progressions_are_not_read_as_the_key(self):
+        from pipeline.llm.filters import check_pair
+        from pipeline.llm.plans import make_plan
+
+        plan = make_plan("Cメジャーのインスト、ボーカルなし")
+        for request in ("キーはCメジャー、コードはC、G、Am、Fでインスト", "C→G→Am→Fの進行のインスト"):
+            self.assertEqual(check_pair(request, plan), [], request)
+
+    def test_lyrics_written_in_kanji_are_accepted(self):
+        from pipeline.llm.filters import _japanese_only, check_pair, mora_count
+        from pipeline.llm.plans import make_plan
+
+        plan = make_plan("ダークなドリフトフォンク")
+        plan = {**plan, "lyrics": "闇を裂いて走れ\n影が笑う真夜中の街を抜ける\n闇を裂いて走れ\n日々を置いて"}
+        reasons = check_pair("暗い夜の曲", plan)
+        self.assertNotIn("style-lyric", reasons)
+        self.assertNotIn("lyrics-not-japanese", reasons)
+        self.assertTrue(_japanese_only("日々、人々"))
+        self.assertEqual(mora_count("日々"), 2)
 
     def test_sharp_and_flat_spellings_are_read_as_keys(self):
         from pipeline.llm.plans import normalize_key_token

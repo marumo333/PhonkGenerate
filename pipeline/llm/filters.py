@@ -26,9 +26,19 @@ MORA_MIN = 4
 MORA_MAX = 24
 SMALL = set("ゃゅょぁぃぅぇぉャュョァィゥェォ")
 HOOK_SECTIONS = {"chorus", "hook", "drop"}
-DARK_MARKERS = ("よる", "くら", "かげ", "はしる", "かけぬけ", "はや", "きんちょう", "こわ", "さむ", "ひとり", "スピード")
-CALM_DAILY = ("あさ", "ごはん", "さんぽ", "へや", "まど", "おちゃ", "かいもの")
-AGGRESSIVE = ("さけぶ", "さけべ", "ぶちこわ", "いかり", "こうげき", "たたき", "こわせ")
+# 歌詞は漢字でも書けるので、目印はかなと漢字の両方を持つ。
+DARK_MARKERS = (
+    *("よる", "くら", "かげ", "はしる", "かけぬけ", "はや", "きんちょう", "こわ", "さむ", "ひとり", "スピード"),
+    *("夜", "闇", "影", "暗", "走", "駆", "速", "緊張", "怖", "寒", "独り"),
+)
+CALM_DAILY = (
+    *("あさ", "ごはん", "さんぽ", "へや", "まど", "おちゃ", "かいもの"),
+    *("朝", "ご飯", "散歩", "部屋", "窓", "お茶", "買い物"),
+)
+AGGRESSIVE = (
+    *("さけぶ", "さけべ", "ぶちこわ", "いかり", "こうげき", "たたき", "こわせ"),
+    *("叫", "壊", "怒り", "攻撃", "叩"),
+)
 MOOD_WORDS = (
     "よる",
     "ひかり",
@@ -47,6 +57,7 @@ MOOD_WORDS = (
     "ほし",
     "きもち",
     "わすれ",
+    *("夜", "光", "心", "悲し", "嬉し", "静か", "激し", "恋", "涙", "夢", "風", "雨", "星", "気持ち", "忘れ"),
     "切ない",
     "暗い",
     "明るい",
@@ -63,14 +74,14 @@ def mora_count(line: str) -> int:
         if char in SMALL:
             continue
         code = ord(char)
-        if 0x3040 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF or char == "ー":
+        if 0x3040 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF or char in "ー々":
             count += 1
     return count
 
 
 def _japanese_only(text: str) -> bool:
     for char in text:
-        if char.isspace() or char in "、。！？ー・":
+        if char.isspace() or char in "、。！？ー・々":
             continue
         code = ord(char)
         if 0x3040 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF:

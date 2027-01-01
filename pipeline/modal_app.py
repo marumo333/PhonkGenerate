@@ -156,10 +156,12 @@ def stage1_train(steps: int = 20) -> dict:
     volumes={"/data": commercial},
 )
 def stage1_cpu_prepare(dry_run: bool = False) -> dict:
-    from pipeline.train_production import cache_stage1_grids
+    from pipeline.train_production import cache_stage1_grids, calibrate_stage1_once
 
     commercial.reload()
     grid = cache_stage1_grids(Path("/data"), dry_run=dry_run)
+    if not dry_run:
+        calibrate_stage1_once(Path("/data"))
     commercial.commit()
     return {"grids": str(grid)}
 
