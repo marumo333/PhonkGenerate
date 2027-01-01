@@ -9,12 +9,13 @@ from pathlib import Path
 
 from pipeline.song_plan import validate_plan
 
-NG_WORDS = ("死ね", "殺す", "差別")
+_DATA = Path(__file__).resolve().parent
+NG_WORDS = tuple(json.loads((_DATA / "ng_words.json").read_text(encoding="utf-8"))["words"])
 # 既知の歌詞そのものは置かず、正規化した 8 文字 n-gram の SHA-256 だけを置く。
 # 値は、この作業用の架空の照合句「つきのひかりがてらす」から作った。
-BLOCKLIST_NGRAM_SHA256 = {
-    hashlib.sha256("つきのひかり".encode("utf-8")).hexdigest(),
-}
+BLOCKLIST_NGRAM_SHA256 = set(
+    json.loads((_DATA / "blocklist_ngrams.json").read_text(encoding="utf-8"))["ngrams_sha256"]
+)
 FEWSHOT_MARKERS = (
     "夏っぽい明るい曲",
     "ダークなフォンク",

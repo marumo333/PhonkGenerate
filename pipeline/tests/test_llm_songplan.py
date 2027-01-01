@@ -44,6 +44,15 @@ class FilterTest(unittest.TestCase):
         reasons = check_pair("暗い曲", plan)
         self.assertTrue(any(reason.startswith("schema") or reason == "chord-flat" for reason in reasons))
 
+    def test_ng_word_and_blocklist_are_rejected(self):
+        plan = make_plan("学習用", seed=4)
+        plan.pop("_mood", None)
+        reasons = check_pair("死ねと言わないで", plan)
+        self.assertIn("ng-word", reasons)
+        plan["lyrics"] = "つきのひかり"
+        reasons = check_pair("夜の曲", plan)
+        self.assertIn("copyright-ngram", reasons)
+
     def test_filter_logs_rejections(self):
         plan = make_plan("学習用", seed=2)
         plan.pop("_mood", None)

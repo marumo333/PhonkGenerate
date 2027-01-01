@@ -31,6 +31,12 @@ image = (
     )
     .pip_install_from_requirements("requirements.txt")
     .add_local_python_source("pipeline")
+    # add_local_python_source は .py だけを載せる。スキーマと評価セットは明示する。
+    .add_local_file("pipeline/song_plan_schema.json", "/root/pipeline/song_plan_schema.json")
+    .add_local_file("pipeline/llm/testset_box30.json", "/root/pipeline/llm/testset_box30.json")
+    .add_local_file("pipeline/llm/testset_extra70.json", "/root/pipeline/llm/testset_extra70.json")
+    .add_local_file("pipeline/llm/ng_words.json", "/root/pipeline/llm/ng_words.json")
+    .add_local_file("pipeline/llm/blocklist_ngrams.json", "/root/pipeline/llm/blocklist_ngrams.json")
 )
 commercial = modal.Volume.from_name("phonkgenerate-commercial", create_if_missing=True)
 # 非商用の Volume。段階 1 では使わない。PDMX の J-POP 候補を置くときに使う。
