@@ -472,7 +472,7 @@ class RoundFourTest(unittest.TestCase):
                 ran.append(sum(row["steps_ran"] for row in report["phases"]))
         self.assertEqual(ran, [2, 2])
 
-    def test_one_unbilled_gap_is_not_charged_to_both_budgets(self):
+    def test_earlier_unbilled_cost_is_charged_to_audio_only(self):
         from pipeline.billing import LLM_LEDGER, Budget
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -488,10 +488,32 @@ class RoundFourTest(unittest.TestCase):
             llm = budget(LLM_LEDGER)
             self.assertAlmostEqual(llm.status()["spent_usd"], 0.0)
             self.assertAlmostEqual(budget("ledger.json").status()["spent_usd"], 49.0)
-            # LLM の実行中に増えた分は LLM に付く。
+            # LLM の実行中に増えた分は、LLM にも足す。音声は全部を持つ。
             invoice[0] = 51.0
             self.assertAlmostEqual(llm.status()["spent_usd"], 2.0)
-            self.assertAlmostEqual(budget("ledger.json").status()["spent_usd"], 49.0)
+            self.assertAlmostEqual(budget("ledger.json").status()["spent_usd"], 51.0)
+
+    def test_audio_and_llm_do_not_run_at_the_same_time(self):
+        from pipeline.billing import LLM_LEDGER, Budget, ConcurrentRun
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.budget(root).reserve("train", "gpu", rate=1.0, timeout_sec=600)
+            llm = Budget(root, ledger_file=LLM_LEDGER, clock=lambda: 0.0, fetch=lambda: {"modal_usd": None})
+            with self.assertRaises(ConcurrentRun):
+                llm.reserve("llm", "gpu", rate=1.0, timeout_sec=600)
+
+    def test_settled_reservations_do_not_stay_as_invoice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            budget = self.budget(root, modal_usd=1.0)
+            entries = [budget.reserve(name, "gpu", rate=36.0, timeout_sec=298) for name in ("a", "b", "c")]
+            for entry in entries:
+                budget.settle(entry, 8.0)
+            # 始める前の請求 1 ドルに、実額の 0.3 ドルを積む。予約の 9 ドルは残らない。
+            status = budget.status()
+            self.assertAlmostEqual(status["spent_usd"], 1.3)
+            self.assertAlmostEqual(status["modal_usd"], 1.0)
 
     def test_parentheses_with_letters_are_not_a_life_span(self):
         from pipeline.pd_composers import death_year

@@ -8,7 +8,8 @@
 上限を超えないこと。支出は、台帳の合計に「Modal の請求が台帳を上回った分」を足して見る。
 この差額は下げないので、請求の反映が遅れても、新しい予約は必ず上に積まれる。
 
-台帳は全体を書き直すので、同じ台帳を使う外側は同時に 1 つだけにする。
+台帳は全体を書き直し、2 つの枠は同じ請求を分け合うので、課金する外側は、音声と
+曲プラン LLM を合わせて同時に 1 つだけにする。
 """
 from __future__ import annotations
 
@@ -70,6 +71,11 @@ def projected_allows_chunk(*, spent_usd: float, projected_chunk_usd: float, stop
 
 def _container_usd(ledger: dict) -> float:
     return sum(float(item.get("billed_usd") or 0.0) for item in ledger.get("containers") or [])
+
+
+def _booked_usd(ledger: dict) -> float:
+    """台帳に載せた額。予約は制限時間いっぱいで数える。"""
+    return _container_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
 
 
 def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
@@ -191,20 +197,18 @@ class Budget:
         ledger = load_cost_ledger(self.path)
         if fetched.get("modal_usd") is not None:
             theirs = load_cost_ledger(self.root / "production" / self.other_file)
-            other = _container_usd(theirs) + float(theirs.get("legacy_usd") or 0.0)
-            booked = _container_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
+            # もう一方の台帳に載った分を引いた、この枠の請求。
+            invoice = float(fetched["modal_usd"]) - _booked_usd(theirs)
+            booked = _booked_usd(ledger)
             known = float(ledger.get("untracked_usd") or 0.0)
-            # どちらの台帳にも無い請求。2 つの枠の両方には載せない。
-            gap = float(fetched["modal_usd"]) - other - booked
             if self.ledger_file == LLM_LEDGER:
-                # 始める前からの差額は音声が持つ。LLM には実行中に増えた分だけを付ける。
+                # どちらの台帳にも無い請求は音声が持つ。LLM には実行中に増えた分だけを足す。
                 if self._earlier_gap is None:
-                    self._earlier_gap = max(0.0, gap - known)
-                gap -= self._earlier_gap
-            else:
-                gap -= float(theirs.get("untracked_usd") or 0.0)
-            ledger["untracked_usd"] = max(known, gap)
-            ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), booked + max(0.0, gap))
+                    self._earlier_gap = max(0.0, invoice - booked - known)
+                invoice -= self._earlier_gap
+            ledger["untracked_usd"] = max(known, invoice - booked)
+            # ここには請求から出した値だけを残す。予約の額は混ぜない。
+            ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), invoice)
         self._save(ledger)
         status = {
             "spent_usd": ledger["spent_usd"],
@@ -240,7 +244,8 @@ class Budget:
         entry_id = uuid.uuid4().hex
         ledger = load_cost_ledger(self.path)
         now = self.clock()
-        for item in ledger.get("containers") or []:
+        theirs = load_cost_ledger(self.root / "production" / self.other_file)
+        for item in [*(ledger.get("containers") or []), *(theirs.get("containers") or [])]:
             if item.get("status") != "reserved" or item.get("owner") in {None, self.owner}:
                 continue
             if float(item.get("expires_at") or 0.0) > now:
