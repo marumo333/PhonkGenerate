@@ -1,7 +1,7 @@
 """DeepSeek の公式 API で教師データを作る。手元で実行し、生成の実行記録を隣に書く。
 
     DEEPSEEK_API_KEY=... python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl \
-        --out /tmp/llm-teacher --llm-spent-usd 0 --model-version DeepSeek-V4.1-Flash-1214
+        --out /tmp/llm-teacher --llm-ledger /tmp/llm-ledger.json --model-version DeepSeek-V4.1-Flash-1214
 
 鍵は環境変数からだけ読み、表示もファイルへの書き込みもしない。費用はピーク料金で数え、
 支払う前に、生成の上限と曲プラン LLM の枠の残りを超えないかを見る。
@@ -103,11 +103,20 @@ def read_spend(path: Path = SPEND_PATH) -> dict | None:
     return {"id": str(saved["id"]), "usd": float(saved["usd"]) + float(saved["held_usd"])}
 
 
-def allowance(used: float, llm_spent: float) -> float:
-    """生成費の通算がここを超えないようにする。"""
-    if not (math.isfinite(llm_spent) and llm_spent >= 0):
-        raise RuntimeError("--llm-spent-usd は 0 以上の数にする")
-    return min(TEACHER_CAP_USD, used + LLM_STOP_USD - llm_spent)
+def allowance(ledger_path: Path | None, spend_id: str) -> float:
+    """生成費の通算がここを超えないようにする。台帳に足し済みの生成費は、二重に数えない。"""
+    if ledger_path is None:
+        return min(TEACHER_CAP_USD, LLM_STOP_USD)
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    booked = sum(
+        float(item.get("billed_usd") or 0.0)
+        for item in ledger.get("containers") or []
+        if item.get("id") == f"api:{spend_id}"
+    )
+    others = float(ledger["spent_usd"]) - booked
+    if not math.isfinite(others):
+        raise RuntimeError("台帳の spent_usd が数ではない")
+    return min(TEACHER_CAP_USD, LLM_STOP_USD - max(0.0, others))
 
 
 @contextmanager
@@ -291,7 +300,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="DeepSeek の公式 API で教師データを作る")
     parser.add_argument("--plans", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--llm-spent-usd", type=float, required=True, help="曲プラン LLM の台帳の spent_usd。台帳が無ければ 0")
+    ledger = parser.add_mutually_exclusive_group(required=True)
+    ledger.add_argument("--llm-ledger", type=Path, help="直前に取った曲プラン LLM の台帳")
+    ledger.add_argument("--no-llm-ledger", action="store_true", help="台帳がまだ無いときだけ指定する")
     parser.add_argument("--model-version", required=True, help="生成する日に料金表で確かめた deepseek-flash の版名")
     parser.add_argument("--limit", type=int, help="先頭からこの件数だけ作る。試作に使う")
     args = parser.parse_args(argv)
@@ -304,8 +315,8 @@ def main(argv: list[str] | None = None) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     system = system_prompt()
     with only_one(SPEND_PATH):
-        before = read_spend(SPEND_PATH)
-        spend = Spend(SPEND_PATH, allowance(before["usd"] if before else 0.0, args.llm_spent_usd))
+        spend = Spend(SPEND_PATH, TEACHER_CAP_USD)
+        spend.max_usd = allowance(args.llm_ledger, spend.id)
         for start in range(0, len(plans), PLANS_PER_FILE):
             chunk = plans[start : start + PLANS_PER_FILE]
             # 試作の短いファイルと、本番の 250 件のファイルを取り違えない。

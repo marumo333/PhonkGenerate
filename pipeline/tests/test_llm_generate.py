@@ -134,13 +134,30 @@ class GenerateTest(unittest.TestCase):
         self.assertNotIn('"p1"', text)
         self.assertIn('"p0"', text)
 
-    def test_cap_covers_earlier_spend_and_the_llm_ledger(self):
-        self.assertEqual(generate.allowance(1.0, 0.0), 6.0)
-        self.assertAlmostEqual(generate.allowance(1.0, 11.0), 2.0)
-        self.assertLessEqual(generate.allowance(3.0, 12.0), 3.0)
-        for bad in (float("nan"), float("inf"), -1.0):
-            with self.assertRaises(RuntimeError):
-                generate.allowance(0.0, bad)
+    def ledger(self, spent: float, containers=()) -> Path:
+        path = self.out / "llm-ledger.json"
+        path.write_text(json.dumps({"spent_usd": spent, "containers": list(containers)}), encoding="utf-8")
+        return path
+
+    def test_spend_not_yet_in_the_ledger_still_counts_against_it(self):
+        # 台帳は 8 ドル。生成費は台帳に足す前なので、通算 4 ドルで止まる。
+        first = self.spend()
+        first.max_usd = generate.allowance(self.ledger(8.0), first.id)
+        self.assertAlmostEqual(first.max_usd, 4.0)
+        first.hold(3.9)
+        first.settle(3.9, 3.9)
+        again = self.spend()
+        again.max_usd = generate.allowance(self.ledger(8.0), again.id)
+        with self.assertRaises(generate.SpendLimit):
+            again.hold(0.2)
+
+    def test_spend_already_in_the_ledger_is_not_counted_twice(self):
+        path = self.ledger(11.0, [{"id": "api:x", "billed_usd": 3.0}])
+        self.assertAlmostEqual(generate.allowance(path, "x"), 4.0)
+        self.assertAlmostEqual(generate.allowance(path, "y"), 1.0)
+        self.assertEqual(generate.allowance(None, "x"), 6.0)
+        with self.assertRaises(RuntimeError):
+            generate.allowance(self.ledger(float("nan")), "x")
 
     def test_two_generations_cannot_share_the_spend_record(self):
         path = self.out / "spend.json"

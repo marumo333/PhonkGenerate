@@ -54,10 +54,10 @@ python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20
 始める前に 2 つ確かめる。
 
 - [更新の記録](https://api-docs.deepseek.com/updates.md)と[料金表](https://api-docs.deepseek.com/quick_start/pricing.md)で、`deepseek-flash` が指す版。DeepSeek V4.1 Flash でなければ生成しない。版名を `--model-version` に渡す。料金が `generate.py` の値より高ければ、値を直してから使う。
-- 曲プラン LLM の台帳の `spent_usd`。`modal volume get phonkgenerate-commercial production/llm-ledger.json -` で見る。台帳がまだ無ければ 0。
+- 曲プラン LLM の台帳。生成の直前に `modal volume get --force phonkgenerate-commercial production/llm-ledger.json /tmp/llm-ledger.json` で取り、`--llm-ledger` に渡す。台帳がまだ無いときだけ、代わりに `--no-llm-ledger` を付ける。
 
 ```bash
-python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher --llm-spent-usd 0 --model-version DeepSeek-V4.1-Flash-1214
+python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher --llm-ledger /tmp/llm-ledger.json --model-version DeepSeek-V4.1-Flash-1214
 ```
 
 `pipeline/llm/generate.py` は、この文書の「手順」より前を指示として渡し、プラン 5 件を 1 回で頼む。250 件ごとに JSONL を 1 つ書き、実行記録 `<ファイル名>.run.json` を隣に置く。途中で止まったら、同じコマンドで続きから作る。試作は `--limit 250` と、別の `--out` を使う。
