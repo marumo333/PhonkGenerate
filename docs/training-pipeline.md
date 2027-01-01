@@ -111,7 +111,7 @@ GPU の比較は次で測る。
 modal run --detach pipeline/modal_app.py --action bench-gpus
 ```
 
-結果は Volume の `production/bench-gpus.json`。本番の GPU は、メモリに収まるもののうち、音響 50 万ステップとボコーダ 11 万ステップの合計が最も安いものを `production/gpu.json` に書く。測定前の既定は A100 40GB。
+結果は Volume の `production/bench-gpus.json`。本番の GPU は、メモリに収まるもののうち、音響 50 万ステップとボコーダ 11 万ステップの合計が最も安いものを `production/gpu.json` に書く。測定前の既定は A100 40GB。5 つの GPU は並列に測る。各関数の制限は 1800 秒。計測のステップは 30 で止める。コンパイルキャッシュは GPU の計算能力ごとに Volume へ置く。報告には見積もり費用を書く。
 
 ```bash
 modal run --detach pipeline/modal_app.py --action run-curriculum-dry

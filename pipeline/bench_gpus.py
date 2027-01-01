@@ -1,4 +1,8 @@
-"""GPU ごとの温まった秒/ステップ。費用は Modal の秒単価に CPU とメモリを足す。"""
+"""GPU ごとの温まった秒/ステップ。費用は Modal の秒単価に CPU とメモリを足す。
+
+以前は本番形のバッチを 10000 本作って pin しており、メルだけで約 158 GiB になった。
+コンテナのメモリ 16 GiB を超え、900 秒の制限まで進まなかった。
+"""
 from __future__ import annotations
 
 import time
@@ -8,18 +12,28 @@ from torch.nn import functional as F
 
 from pipeline.accel import autocast_bf16, enable_cuda_math, make_adamw
 from pipeline.acoustic_phases import diffusion_only_loss, draft_loss, freeze_draft
-from pipeline.bench import ACOUSTIC_BATCH, ACOUSTIC_FRAMES, ACOUSTIC_PHONEMES, VOCODER_BATCH, _loader, _sync, _to_device
+from pipeline.bench import ACOUSTIC_BATCH, ACOUSTIC_FRAMES, ACOUSTIC_PHONEMES, VOCODER_BATCH, _sync
 from pipeline.compile_cache import enable_compile_cache
+from pipeline.compile_step import COMPILE_MODE, mark_step_begin, maybe_compile
 from pipeline.cost import GPU_MEMORY_GIB, gpu_hour_rate, pick_gpu
 from pipeline.diffusion import ShallowDiffusionAcoustic
 from pipeline.gpu_config import save_gpu_choice
-from pipeline.compile_step import COMPILE_MODE
 from pipeline.vocoder import BigVGANBase44k, MultiPeriodDiscriminator
 
-BENCH_SECONDS = 360
-WARMUP = 5
+WARMUP_STEPS = 5
+TIMED_STEPS = 30
 ACOUSTIC_STEPS_PROJECT = 500_000
 VOCODER_STEPS_PROJECT = 110_000
+# 1 GPU あたりの上限の目安。超えても測定は残し、報告に書く。
+PER_GPU_USD_CAP = 0.5
+
+
+def progress(gpu_name: str, message: str) -> None:
+    print(f"[bench-gpus {gpu_name}] {message}", flush=True)
+
+
+def estimate_bench_cost_usd(*, wall_sec: float, rate_usd_per_hour: float) -> float:
+    return float(wall_sec) / 3600.0 * float(rate_usd_per_hour)
 
 
 def _peak_gib() -> float | None:
@@ -28,40 +42,62 @@ def _peak_gib() -> float | None:
     return torch.cuda.max_memory_reserved() / (1024**3)
 
 
-def _time_loss(model, optimizer, device: str, loss_fn, *, budget_sec: float) -> dict:
-    from pipeline.compile_step import mark_step_begin
+def _fixed_acoustic_batch(device: str):
+    generator = torch.Generator().manual_seed(1)
+    ph = torch.randint(1, 200, (ACOUSTIC_BATCH, ACOUSTIC_PHONEMES), generator=generator)
+    pitch = torch.randint(48, 84, (ACOUSTIC_BATCH, ACOUSTIC_PHONEMES), generator=generator)
+    dur = torch.full((ACOUSTIC_BATCH, ACOUSTIC_PHONEMES), ACOUSTIC_FRAMES // ACOUSTIC_PHONEMES, dtype=torch.long)
+    dur[:, : ACOUSTIC_FRAMES % ACOUSTIC_PHONEMES] += 1
+    mel = torch.randn(ACOUSTIC_BATCH, ACOUSTIC_FRAMES, 128, generator=generator)
+    if device == "cuda":
+        ph, pitch, dur, mel = (tensor.pin_memory() for tensor in (ph, pitch, dur, mel))
+    return tuple(tensor.to(device, non_blocking=device == "cuda") for tensor in (ph, pitch, dur, mel))
 
-    loader = _loader(10_000, 1)
-    iterator = iter(loader)
-    model.train()
-    for _ in range(WARMUP):
-        mark_step_begin()
-        batch = _to_device(next(iterator), device)
-        optimizer.zero_grad(set_to_none=True)
-        with autocast_bf16(device == "cuda"):
-            loss = loss_fn(model, batch)
-        loss.backward()
-        optimizer.step()
-    _sync()
+
+def _compile_model(model, gpu_name: str, label: str, device: str):
+    if device != "cuda":
+        return model
+    progress(gpu_name, f"{label} compile start")
     began = time.perf_counter()
-    steps = 0
-    while time.perf_counter() - began < budget_sec:
+    compiled = maybe_compile(model, enabled=True)
+    progress(gpu_name, f"{label} compile wrapped in {time.perf_counter() - began:.1f}s")
+    return compiled
+
+
+def _time_loss(model, optimizer, device: str, loss_fn, batch, *, gpu_name: str, label: str) -> dict:
+    model.train()
+    progress(gpu_name, f"{label} warmup start")
+    compile_began = time.perf_counter()
+    for step in range(WARMUP_STEPS):
         mark_step_begin()
-        batch = _to_device(next(iterator), device)
         optimizer.zero_grad(set_to_none=True)
         with autocast_bf16(device == "cuda"):
             loss = loss_fn(model, batch)
         loss.backward()
         optimizer.step()
-        steps += 1
+        if step == 0:
+            _sync()
+            progress(gpu_name, f"{label} compile end {time.perf_counter() - compile_began:.1f}s")
+    _sync()
+    progress(gpu_name, f"{label} warmup end")
+    progress(gpu_name, f"{label} timed steps start cap={TIMED_STEPS}")
+    began = time.perf_counter()
+    for _ in range(TIMED_STEPS):
+        mark_step_begin()
+        optimizer.zero_grad(set_to_none=True)
+        with autocast_bf16(device == "cuda"):
+            loss = loss_fn(model, batch)
+        loss.backward()
+        optimizer.step()
     _sync()
     elapsed = time.perf_counter() - began
-    return {"sec_per_step": elapsed / max(1, steps), "steps_timed": steps, "timed_sec": elapsed}
+    progress(gpu_name, f"{label} timed steps end {elapsed:.1f}s")
+    return {"sec_per_step": elapsed / TIMED_STEPS, "steps_timed": TIMED_STEPS, "timed_sec": elapsed}
 
 
 def vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, *, bf16: bool):
     """生成器の出力は、識別器の後の呼び出しまで残るので複製する。"""
-    from pipeline.compile_step import clone_tree, mark_step_begin
+    from pipeline.compile_step import clone_tree
     from pipeline.mel import torch_logmel
     from pipeline.vocoder import feature_matching_loss
 
@@ -96,14 +132,11 @@ def vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, *, bf16:
 
 
 def run_vocoder_steps(device: str, *, steps: int, compile_mode: str, batch: int, samples: int) -> dict:
-    from pipeline.compile_step import maybe_compile
-
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
     opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
-    compiled = device == "cuda" or compile_mode == COMPILE_MODE
-    # CPU でも同じ compile 設定を試し、使えなければ未コンパイルで 3 ステップを回す。
+    compiled = True
     try:
         generator_run = maybe_compile(generator, enabled=True)
         discriminator_run = maybe_compile(discriminator, enabled=True)
@@ -126,10 +159,6 @@ def run_vocoder_steps(device: str, *, steps: int, compile_mode: str, batch: int,
 
 
 def run_acoustic_steps(device: str, *, steps: int, compile_mode: str, batch: int, frames: int, phonemes: int) -> dict:
-    from pipeline.accel import autocast_bf16
-    from pipeline.acoustic_phases import draft_loss
-    from pipeline.compile_step import mark_step_begin, maybe_compile
-
     model = ShallowDiffusionAcoustic().to(device)
     try:
         model_run = maybe_compile(model, enabled=True)
@@ -158,61 +187,70 @@ def run_acoustic_steps(device: str, *, steps: int, compile_mode: str, batch: int
     }
 
 
-def _time_vocoder(device: str, *, budget_sec: float) -> dict:
-    from pipeline.compile_step import maybe_compile
-
+def _time_vocoder(device: str, *, gpu_name: str) -> dict:
+    progress(gpu_name, "vocoder model build")
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
     opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
-    if device == "cuda":
-        generator = maybe_compile(generator, enabled=True)
-        discriminator = maybe_compile(discriminator, enabled=True)
+    generator = _compile_model(generator, gpu_name, "vocoder-generator", device)
+    discriminator = _compile_model(discriminator, gpu_name, "vocoder-discriminator", device)
     mel = torch.randn(VOCODER_BATCH, 128, 32, device=device)
     wave = torch.randn(VOCODER_BATCH, 1, 16384, device=device)
 
     def one_step() -> None:
         vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, bf16=device == "cuda")
 
-    for _ in range(3):
+    progress(gpu_name, "vocoder warmup start")
+    compile_began = time.perf_counter()
+    for step in range(3):
         one_step()
+        if step == 0:
+            _sync()
+            progress(gpu_name, f"vocoder compile end {time.perf_counter() - compile_began:.1f}s")
     _sync()
+    progress(gpu_name, "vocoder warmup end")
+    progress(gpu_name, f"vocoder timed steps start cap={TIMED_STEPS}")
     began = time.perf_counter()
-    steps = 0
-    while time.perf_counter() - began < budget_sec:
+    for _ in range(TIMED_STEPS):
         one_step()
-        steps += 1
     _sync()
     elapsed = time.perf_counter() - began
-    return {"sec_per_step": elapsed / max(1, steps), "steps_timed": steps, "timed_sec": elapsed}
+    progress(gpu_name, f"vocoder timed steps end {elapsed:.1f}s")
+    return {"sec_per_step": elapsed / TIMED_STEPS, "steps_timed": TIMED_STEPS, "timed_sec": elapsed}
 
 
 def bench_one_gpu(gpu_name: str, root=None) -> dict:
     if root is not None:
-        enable_compile_cache(root)
+        cache = enable_compile_cache(root)
+        progress(gpu_name, f"compile cache {cache['arch']} {cache['inductor']}")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     enable_cuda_math()
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
+        progress(gpu_name, f"device {torch.cuda.get_device_name(0)} capability {torch.cuda.get_device_capability()}")
     began = time.perf_counter()
-    # 6 分を、下書き、拡散、ボコーダに分ける。コンパイルは計測の前。
+    batch = _fixed_acoustic_batch(device)
+    progress(gpu_name, "draft model build")
     draft_model = ShallowDiffusionAcoustic().to(device)
-    if device == "cuda":
-        draft_model = torch.compile(draft_model, mode="reduce-overhead")
+    draft_model = _compile_model(draft_model, gpu_name, "draft", device)
     draft_opt = make_adamw(draft_model.parameters(), lr=1e-4, fused=device == "cuda")
-    draft = _time_loss(draft_model, draft_opt, device, draft_loss, budget_sec=BENCH_SECONDS / 3.0)
+    draft = _time_loss(draft_model, draft_opt, device, draft_loss, batch, gpu_name=gpu_name, label="draft")
+    progress(gpu_name, "diffusion model build")
     diff_model = ShallowDiffusionAcoustic().to(device)
     freeze_draft(diff_model)
-    if device == "cuda":
-        diff_model = torch.compile(diff_model, mode="reduce-overhead")
+    diff_model = _compile_model(diff_model, gpu_name, "diffusion", device)
     diff_opt = make_adamw((p for p in diff_model.parameters() if p.requires_grad), lr=1e-4, fused=device == "cuda")
-    diffusion = _time_loss(diff_model, diff_opt, device, diffusion_only_loss, budget_sec=BENCH_SECONDS / 3.0)
-    vocoder = _time_vocoder(device, budget_sec=BENCH_SECONDS / 3.0)
+    diffusion = _time_loss(diff_model, diff_opt, device, diffusion_only_loss, batch, gpu_name=gpu_name, label="diffusion")
+    vocoder = _time_vocoder(device, gpu_name=gpu_name)
     peak = _peak_gib()
     memory = GPU_MEMORY_GIB[gpu_name]
     fits = peak is None or peak <= memory * 0.95
     rate = gpu_hour_rate(gpu_name)
     acoustic_sec = (draft["sec_per_step"] + diffusion["sec_per_step"]) / 2.0
+    wall = time.perf_counter() - began
+    estimated = estimate_bench_cost_usd(wall_sec=wall, rate_usd_per_hour=rate)
+    progress(gpu_name, f"done wall {wall:.1f}s estimated ${estimated:.3f}")
     return {
         "gpu": gpu_name,
         "device": device,
@@ -229,19 +267,26 @@ def bench_one_gpu(gpu_name: str, root=None) -> dict:
         "rate_usd_per_hour": rate,
         "usd_per_acoustic_500k": ACOUSTIC_STEPS_PROJECT * acoustic_sec / 3600.0 * rate,
         "usd_per_vocoder_110k": VOCODER_STEPS_PROJECT * vocoder["sec_per_step"] / 3600.0 * rate,
-        "wall_sec": time.perf_counter() - began,
+        "wall_sec": wall,
+        "estimated_usd": estimated,
+        "per_gpu_usd_cap": PER_GPU_USD_CAP,
+        "within_half_dollar": estimated <= PER_GPU_USD_CAP,
         "compile": COMPILE_MODE,
         "bf16": device == "cuda",
+        "timed_steps_cap": TIMED_STEPS,
     }
 
 
 def write_gpu_bench(root, rows: list[dict]) -> dict:
     usable = [row for row in rows if row.get("fits_memory") and not row.get("error")]
     chosen = pick_gpu(usable) if usable else None
+    estimated = sum(float(row.get("estimated_usd") or 0.0) for row in rows)
     report = {
         "rows": rows,
         "chosen": chosen,
+        "estimated_bench_usd": estimated,
         "formula": "steps * sec_per_step / 3600 * (gpu_usd_per_sec + cpu + memory) * 3600",
+        "note": "コンパイルキャッシュは GPU の計算能力ごと。A100 は sm80、L40S は sm89、A10 は sm86、H100 は sm90。",
     }
     dest = root / "production" / "bench-gpus.json"
     dest.parent.mkdir(parents=True, exist_ok=True)

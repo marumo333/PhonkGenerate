@@ -717,27 +717,27 @@ def _bench_gpu_body(gpu_name: str) -> dict:
     return report
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-40GB", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-40GB", cpu=2.0, memory=16384, timeout=1800, volumes={"/data": commercial})
 def bench_gpu_a100_40() -> dict:
     return _bench_gpu_body("A100-40GB")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-80GB", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-80GB", cpu=2.0, memory=16384, timeout=1800, volumes={"/data": commercial})
 def bench_gpu_a100_80() -> dict:
     return _bench_gpu_body("A100-80GB")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="H100", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="H100", cpu=2.0, memory=16384, timeout=1800, volumes={"/data": commercial})
 def bench_gpu_h100() -> dict:
     return _bench_gpu_body("H100")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="L40S", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="L40S", cpu=2.0, memory=16384, timeout=1800, volumes={"/data": commercial})
 def bench_gpu_l40s() -> dict:
     return _bench_gpu_body("L40S")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A10", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A10", cpu=2.0, memory=16384, timeout=1800, volumes={"/data": commercial})
 def bench_gpu_a10() -> dict:
     return _bench_gpu_body("A10")
 
@@ -753,7 +753,7 @@ def bench_gpu_a10() -> dict:
 def bench_gpus() -> dict:
     from pipeline.bench_gpus import write_gpu_bench
 
-    rows = []
+    handles = []
     for name, fn in (
         ("A100-40GB", bench_gpu_a100_40),
         ("A100-80GB", bench_gpu_a100_80),
@@ -761,10 +761,25 @@ def bench_gpus() -> dict:
         ("L40S", bench_gpu_l40s),
         ("A10", bench_gpu_a10),
     ):
+        print(f"[bench-gpus] spawn {name}", flush=True)
+        handles.append((name, fn.spawn()))
+    rows = []
+    for name, handle in handles:
         try:
-            rows.append(fn.remote())
+            rows.append(handle.get(timeout=1860))
         except Exception as error:
-            rows.append({"gpu": name, "error": f"{type(error).__name__}: {error}", "fits_memory": False})
+            try:
+                handle.cancel()
+            except Exception:
+                pass
+            rows.append(
+                {
+                    "gpu": name,
+                    "error": f"{type(error).__name__}: {error}",
+                    "fits_memory": False,
+                    "estimated_usd": 0.5,
+                }
+            )
     commercial.reload()
     report = write_gpu_bench(Path("/data"), rows)
     commercial.commit()
