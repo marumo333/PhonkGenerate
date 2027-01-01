@@ -393,8 +393,8 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 原則: 使えるデータだけで学習する。
 - 指標: なし。名前の決定。
 - 条件: 利用者の決定。名前は `PhonkGenerate-JP`。GitHub の改名は利用者が行う。Hugging Face のアカウント名 `marumo333` は仮定。
-- 結果: 製品名とモデル名は `PhonkGenerate-JP`。ちゃん無しの「つくよみ」は無い。「ボカロ」も「ボイロ」も無い。GitHub は `marumo333/PhonkGenerate-JP` にする予定。古い URL は GitHub が転送する。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名は要確認。Python のパッケージ名 `phonkgenerate` と、Lean のモジュール名 `PhonkGenerate` は変えない。
-- 限界: GitHub の改名はまだ行われていない。Hugging Face のアカウント名は未確認。モデルカードはまだ無い。
+- 結果: 製品名とモデル名は `PhonkGenerate-JP`。ちゃん無しの「つくよみ」は無い。「ボカロ」も「ボイロ」も無い。GitHub は `marumo333/PhonkGenerate-JP`。改名は利用者が行った。古い URL は GitHub が転送する。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名は要確認。Python のパッケージ名 `phonkgenerate` と、Lean のモジュール名 `PhonkGenerate` は変えない。
+- 限界: Hugging Face のアカウント名は未確認。モデルカードはまだ無い。
 - 判定: 採用。
 
 ### 未着手 推論エンジンの比較

@@ -25,7 +25,7 @@ Hugging Face のライセンス欄は `other`。独自条件で、上の禁止�
 
 有料で出す場合は、料金を支払う前に確認できる場所にも、同じテンプレートを置く。いまの公開は無料配布の予定。有料にするかは **未決定**。
 
-2027-01-01 16:43 JST に、製品名とモデル名を `PhonkGenerate-JP` にした。ちゃん無しの「つくよみ」も、「ボカロ」も、「ボイロ」も入っていない。GitHub のリポジトリは、利用者が `marumo333/PhonkGenerate-JP` に改名する。こちらでは改名しない。古い URL は GitHub が転送する。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名 `marumo333` は要確認。
+2027-01-01 16:43 JST に、製品名とモデル名を `PhonkGenerate-JP` にした。ちゃん無しの「つくよみ」も、「ボカロ」も、「ボイロ」も入っていない。GitHub のリポジトリは `marumo333/PhonkGenerate-JP`。改名は利用者が行った。こちらでは改名していない。古い URL は GitHub が転送する。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名 `marumo333` は要確認。
 
 ### 採用するテンプレート
 

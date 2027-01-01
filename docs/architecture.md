@@ -214,7 +214,7 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | 現行の楽譜ツールと自前モデルの関係 | 未決定 |
 | カリキュラムの段階 | 2027-01-01 15:13 JST の 5 段階を採用。段階 1、2、5 は伴奏パターン、段階 3〜4 は歌唱。各段階の合格線と、前段階データを混ぜる割合は TBD |
 | 使うデータセット、ライセンス、商用条件、規模 | [research/datasets.md](research/datasets.md) に記録。unverified および未確認の項目は未確認のまま |
-| 公開モデルの権利条件 | つくよみちゃんの声を出す。ライセンス欄は `other`。公式のクレジット任意テンプレートを使う。モデルカード先頭のクレジットは必須。利用者のクレジットは任意。AI 生成であることの偽称は禁止。本文は [rights.md](rights.md)。製品名とモデル名は `PhonkGenerate-JP`。GitHub は利用者が `marumo333/PhonkGenerate-JP` に改名する。Hugging Face の ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名は要確認 |
+| 公開モデルの権利条件 | つくよみちゃんの声を出す。ライセンス欄は `other`。公式のクレジット任意テンプレートを使う。モデルカード先頭のクレジットは必須。利用者のクレジットは任意。AI 生成であることの偽称は禁止。本文は [rights.md](rights.md)。製品名とモデル名は `PhonkGenerate-JP`。GitHub は `marumo333/PhonkGenerate-JP`。改名は利用者が行った。Hugging Face の ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名は要確認 |
 | 評価用に先に分ける曲の一覧 | 未決定 |
 | 自作 Phonk 伴奏、および明るい J-POP／モンタージェム伴奏の曲数と作り方の細部 | 未決定 |
 | 仕上げ用の女性歌手録音 | 依頼しない。2027-01-01 16:12 JST に利用者が決めた |

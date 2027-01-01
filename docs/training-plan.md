@@ -13,7 +13,7 @@
 - つくよみちゃん UTAU のレンダリングだけで学習したモデルを先に作り、聴いて評価してから、微調整をするかどうかを決める。
 - 学習、ボコーダの一からの学習、判断ゲート後の声の微調整は、すべて Modal の A100 で行う。手元の Mac での微調整は対象外。以前の「A100 よりおよそ 3〜10 倍遅い」は M5 の数字に基づく見積もりで、M4 Air では測り直す。
 - 商用系統のボコーダは BigVGAN-base 44.1 kHz 改変（MIT）。2027-01-01 16:38 JST に確定。音響モデルのメルは 44.1 kHz、128 ビン、hop 512 に合わせる。OpenVPI の事前学習済み NSF-HiFiGAN は非商用なので、商用系統には使わない。
-- 公開するモデル名は `PhonkGenerate-JP`。2027-01-01 16:43 JST に確定。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名 `marumo333` は要確認。GitHub の改名は利用者が行う。
+- 公開するモデル名は `PhonkGenerate-JP`。2027-01-01 16:43 JST に確定。Hugging Face のリポジトリ ID は `marumo333/PhonkGenerate-JP` の予定。アカウント名 `marumo333` は要確認。GitHub は `marumo333/PhonkGenerate-JP`。改名は利用者が行った。
 - 商用の Modal Volume には、商用利用できるデータだけを上げる。非商用のデータとチェックポイントは、別の Volume に置く。
 - 実行の前に、Modal の予算上限を設定する。
 
