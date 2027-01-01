@@ -1,6 +1,6 @@
 # 生成曲の評価
 
-使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。曲プランの意図検査は同日 16:19 JST。リズムとテンポの合格線は同日 16:40 JST に確定。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
+使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。曲プランの意図検査は同日 16:19 JST。リズムとテンポの合格線は同日 16:40 JST に確定。歌詞の CER の合格線は同日 16:50 JST に確定。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
 
 ## 最終の構成
 
@@ -36,7 +36,7 @@ CI は Python 3.13 で `requirements.txt` を入れ、既知解答の試験を�
 | テンポと拍の検出、pYIN による音高、調推定用のクロマ | librosa |
 | 生成した拍や音符を目標と突き合わせる採点 | mir_eval |
 | CLAP のテキストと音声の一致、FAD 用の埋め込み | Transformers の `ClapModel`。`laion/clap-htsat-unfused` |
-| 日本語歌詞の聞き取り（CER） | Transformers 経由の Whisper |
+| 日本語歌詞の聞き取り（CER） | Transformers 経由の Whisper large-v3-turbo。`openai/whisper-large-v3-turbo`。リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9` |
 | 調の推定、音階とリズムの指標、FAD の計算 | リポジトリ内の小さな NumPy コード |
 | 声の自然さ | Whisper の聞き取りと、人の聴取。MOS モデルは使わない |
 | 曲プランの意図 | pytest-bdd。代表プロンプトの期待する性質 |
@@ -93,7 +93,44 @@ Lean では、音声が音楽として正しいことを証明しない。理由
 | C の長三和音 | librosa のクロマと、自前の主音候補 |
 | 無音、0.2 秒のクリック | 拍が空、pYIN が無声 |
 
-この試験の許容は、道具が答えを取り戻せるかを見るための値であり、学習を止める合格線ではない。学習を止める線は [training-plan.md](training-plan.md)。音高の線は 2027-01-01 16:21 JST に確定。リズムとテンポの線は同日 16:40 JST に確定。拍の F 値は 0.90 以上（窓 70 ms）、テンポ誤差は 1 BPM 以内。歌詞の CER は TBD。
+この試験の許容は、道具が答えを取り戻せるかを見るための値であり、学習を止める合格線ではない。学習を止める線は [training-plan.md](training-plan.md)。音高の線は 2027-01-01 16:21 JST に確定。リズムとテンポの線は同日 16:40 JST に確定。拍の F 値は 0.90 以上（窓 70 ms）、テンポ誤差は 1 BPM 以内。歌詞の CER は同日 16:50 JST に確定。
+
+## 歌詞の聞き取り
+
+2027-01-01 16:50 JST の決定。判定器は Whisper large-v3-turbo。Hugging Face Transformers で `openai/whisper-large-v3-turbo` を読み、リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9` に固定する。`language=ja`。復号は greedy、temperature 0。
+
+測るのは、歪んだ 808 などを混ぜる前の、乾いた歌声ステム。指標は CER。
+
+合格は次をすべて満たすこと。
+
+- 生成の CER が、`min(同じ楽譜のつくよみちゃん UTAU 参照の CER + 10 ポイント, 20%)` 以下
+- フレーズの 80% 以上が、CER 30% 以下
+- 聴取に合格すること
+
+参照は、同じ楽譜のつくよみちゃん UTAU レンダリング。学習に使っていない held-out のフレーズを 50 以上測る。
+
+学習の途中のゲートは、参照の CER に 15 ポイントを足し、上限を 30% とする。つまり `min(参照の CER + 15 ポイント, 30%)`。
+
+いまの仮の参照は、自然な歌詞の 18 フレーズ、CPU。turbo は 1.59%。この値での合格線はおよそ 11.6%。同じ条件の small は 8.99%。正式な参照は、50 フレーズ以上を測ってから置き換える。
+
+CER の前に、正解と認識結果を同じ規則で正規化する。
+
+1. Unicode NFKC で揃える。
+2. 空白を除く。
+3. 句読点と記号を除く。長音の「ー」は残す。
+4. カタカナはひらがなにする。
+5. 漢字は読みに開かない。正解も認識結果も、このあとの文字列で比べる。漢字を読みへ開く変換は、書記素から音素への実装が決まってから、別の確認として足す。合格線には使わない。
+
+比較のための公開値。どれも、このプロジェクトの歌声測定ではない。
+
+| 値 | 出典 |
+|---|---|
+| JSUT。Whisper large-v3 は 7.1%、small は 14.2% | https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0 |
+| ReazonSpeech k2 v2。JSUT は 6.45 | https://research.reazon.jp/blog/2024-08-01-ReazonSpeech.html |
+| Parakeet ja。JSUT basic5000 の TDT は 6.4% | https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja |
+| IdolSongsJp。Whisper large、lead vocal は 39.7% | https://arxiv.org/html/2507.01349v1 |
+
+`pipeline/evaluate.py` に CER の定数は無い。Transformers は、まだ `requirements.txt` に入れていない。
 
 ## つくよみちゃんのレンダリング検査
 

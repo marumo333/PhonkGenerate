@@ -397,6 +397,26 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 限界: Hugging Face のアカウント名は未確認。モデルカードはまだ無い。
 - 判定: 採用。
 
+### 2027-01-01 16:50 JST 歌詞の聞き取りの合格線を確定した
+
+- 問い: 学習を止める歌詞の CER を、どう確定するか。
+- 原則: 測ってから決める。歌詞の読みと音高を明示する。
+- 指標: 乾いた歌声ステムの CER。聴取。
+- 条件: 利用者の決定。判定器は `openai/whisper-large-v3-turbo`。リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`。`language=ja`。greedy、temperature 0。
+- 結果: 合格は、生成の CER が `min(同じ楽譜のつくよみちゃん UTAU 参照の CER + 10 ポイント, 20%)` 以下であること。加えて、フレーズの 80% 以上が CER 30% 以下で、聴取に合格すること。参照は学習に使っていない held-out を 50 フレーズ以上。途中のゲートは参照 + 15 ポイント、上限 30%。正規化は NFKC、空白と句読点の除去、カタカナをひらがなにすること。漢字は読みに開かない。仮の参照は 18 フレーズ、CPU。turbo は 1.59% で、合格線はおよそ 11.6%。small は 8.99%。比較の公開値は、JSUT の Whisper large-v3 が 7.1%、small が 14.2%（https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0）。ReazonSpeech k2 v2 の JSUT は 6.45（https://research.reazon.jp/blog/2024-08-01-ReazonSpeech.html）。Parakeet ja の JSUT は 6.4%（https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja）。IdolSongsJp の Whisper large、lead vocal は 39.7%（https://arxiv.org/html/2507.01349v1）。
+- 限界: 正式な 50 フレーズ以上の参照はまだ測っていない。生成曲の CER も未測定。Transformers はまだ依存に入れていない。`pipeline/evaluate.py` に CER の定数は無い。
+- 判定: 採用。
+
+### 2027-01-01 16:51 JST 音響モデルを拡散型にした
+
+- 問い: 音響モデルを、回帰と拡散のどちらにするか。
+- 原則: 測ってから決める。最初から推論できる大きさにする。
+- 指標: 歌声の品質。秒/ステップ。本学習の費用。M4 Air の遅延は未測定。
+- 条件: 利用者の決定。代わりの測定は A100 40GB、バッチ 48、区間 8 秒。メルは 44.1 kHz、128 ビン、hop 512。
+- 結果: 拡散型（DiffSinger 型）を採用。代わりの拡散は 49,688,706 パラメータ、0.1188 秒/ステップ。200,000〜500,000 ステップは 15.91〜39.78 ドル。回帰（FastSpeech2 型）は、メルが平滑でぼやけやすいので採らない。費用の差はおよそ 3%。M4 Air では復号のステップがあるので遅くなる。浅い拡散か少ないサンプリングステップを計画し、実装のあとで遅延を測る。Lean 4 の範囲は変えない。
+- 限界: 本番の内部構造が代わりのモデルと違う場合、速度は変わり得る。M4 Air の遅延は未測定。音質の聴取はまだ無い。
+- 判定: 採用。回帰は却下。
+
 ### 未着手 推論エンジンの比較
 
 - 問い: Mac 16GB で、MLX と C++（ggml / audio.cpp 系）のどちらが目標を満たすか。
