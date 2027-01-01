@@ -1,6 +1,6 @@
 # 生成曲の評価
 
-使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。曲プランの意図検査は同日 16:19 JST。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
+使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。曲プランの意図検査は同日 16:19 JST。リズムとテンポの合格線は同日 16:40 JST に確定。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
 
 ## 最終の構成
 
@@ -93,7 +93,7 @@ Lean では、音声が音楽として正しいことを証明しない。理由
 | C の長三和音 | librosa のクロマと、自前の主音候補 |
 | 無音、0.2 秒のクリック | 拍が空、pYIN が無声 |
 
-この試験の許容は、道具が答えを取り戻せるかを見るための値であり、学習を止める合格線ではない。学習を止める線は [training-plan.md](training-plan.md)。音高の線は確定、リズムは仮、歌詞の CER は TBD。
+この試験の許容は、道具が答えを取り戻せるかを見るための値であり、学習を止める合格線ではない。学習を止める線は [training-plan.md](training-plan.md)。音高の線は 2027-01-01 16:21 JST に確定。リズムとテンポの線は同日 16:40 JST に確定。拍の F 値は 0.90 以上（窓 70 ms）、テンポ誤差は 1 BPM 以内。歌詞の CER は TBD。
 
 ## つくよみちゃんのレンダリング検査
 

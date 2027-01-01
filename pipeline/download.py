@@ -25,7 +25,7 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
         if expected_sha256 and digest != expected_sha256:
             raise ValueError(f"ハッシュが違う: {dest}")
         return digest
-    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
     with urllib.request.urlopen(request, timeout=120) as response:
         dest.write_bytes(response.read())
     digest = sha256_file(dest)

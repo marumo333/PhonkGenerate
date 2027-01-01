@@ -51,7 +51,7 @@ def fetch_sound(sound_id: int, key: str) -> dict:
         }
     )
     url = f"{API}/sounds/{sound_id}/?{query}"
-    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -69,6 +69,6 @@ def preview_url(sound: dict) -> str:
 
 def download_preview(url: str, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
     with urllib.request.urlopen(request, timeout=120) as response:
         dest.write_bytes(response.read())

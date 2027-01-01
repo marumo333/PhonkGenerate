@@ -1,4 +1,4 @@
-# PhonkGenerate
+# PhonkGenerate-JP
 
 日本語の歌詞で Phonk を作れる OSS。
 
@@ -26,11 +26,11 @@
 必要なもの: macOS（声の生成に `say` を使うため）、[Deno](https://deno.com/) 2
 
 ```bash
-git clone --recurse-submodules https://github.com/marumo333/PhonkGenerate.git
+git clone --recurse-submodules https://github.com/marumo333/PhonkGenerate-JP.git
 ```
 
 ```bash
-cd PhonkGenerate && deno task phonk render songs/midnight-run.json out/midnight-run.wav
+cd PhonkGenerate-JP && deno task phonk render songs/midnight-run.json out/midnight-run.wav
 ```
 
 | コマンド | すること |

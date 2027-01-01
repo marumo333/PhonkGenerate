@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/marumo333/PhonkGenerate/pipeline/song_plan_schema.json",
+  "$id": "https://github.com/marumo333/PhonkGenerate-JP/pipeline/song_plan_schema.json",
   "title": "SongPlan",
   "type": "object",
   "additionalProperties": false,
