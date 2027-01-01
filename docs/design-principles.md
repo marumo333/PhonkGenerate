@@ -42,6 +42,10 @@ Montagem Natsu のような商用曲は、ジャンルの特徴（テンポ、�
 
 ドラム、808、カウベルの音色はモデルに学習させない。サンプルまたは自作 DSP で鳴らす。出典と避ける配布元は [research/samples.md](research/samples.md) と [research/phonk-sources.md](research/phonk-sources.md)。Freesound は 2026 年 7 月から、投稿者が生成 AI の学習可否を設定できる。学習に使う前に確認する。NCS、Pixabay、LANDR、BandLab Sounds、Splice、Looperman は、AI 学習および／または生データの再配布を禁じている。権利処理が済んでいない 90 年代の Memphis ボーカルサンプルは使わない。
 
+他人のカバー動画は学習データにしない。歌声の自作レンダリングに使うメロディは、権利がはっきりしたものだけにする。対象は、自作の楽譜、矛盾がなく投稿者オリジナルと確認した PDMX の曲、つくよみちゃんの公式 UST である。つくよみちゃん UTAU 音源と公式の歌 UST／カラオケは商用利用できる。出典は https://tyc.rei-yumesaki.net/material/utau/ 。
+
+PDMX の J-POP 候補サブセットは、非商用の実験だけに使う。調査は [research/pdmx-jpop.md](research/pdmx-jpop.md)。
+
 非商用データの実験モデルと、公開・商用候補のモデルは最初から分ける。非商用データを混ぜた重みを、公開・商用候補へ流用しない。
 
 ## 6. 借り物は条件が合うときだけ使う
@@ -52,16 +56,15 @@ Montagem Natsu のような商用曲は、ジャンルの特徴（テンポ、�
 
 ## 7. カリキュラムの順を守る
 
-2027-01-01 14:50 JST に決めた順で学ぶ。詳細とデータの条件は [architecture.md](architecture.md) と [research/datasets.md](research/datasets.md)。伴奏のパターンモデルと歌唱モデルは別モデルである。段階 1、2、6 は主に伴奏のパターンモデルを学習し、段階 3〜5 は歌唱モデルを学習する。
+2027-01-01 15:13 JST に決めた順で学ぶ。詳細とデータの条件は [architecture.md](architecture.md) と [research/datasets.md](research/datasets.md)。伴奏のパターンモデルと歌唱モデルは別モデルである。段階 1、2、5 は主に伴奏のパターンモデルを学習し、段階 3〜4 は歌唱モデルを学習する。
 
 既定のスタイルは、明るい J-POP 寄りのモンタージェムとする。参照は Montagem Natsu のジャンル特徴だけにする。暗い Phonk はスタイル条件トークンとして残す。
 
 1. CC0 の Phonk ドラムループと Brazilian funk ループを、最初の骨格にする。出典は [research/samples.md](research/samples.md)。Freesound は学習前に投稿者の生成 AI 設定を確認する。
-2. PDMX は、リズムと譜割りの参照に限る。
-3. Lem で声の基礎を学ぶ。
-4. 歌詞とメロディの対応を学ぶ。PJS、NIT SONG070 F001（女性）、ACV-001 の日本語部分を使い、歌手 ID を条件にする。
-5. VocalSet を仕上げの段階とする。
-6. 最後に自作の Phonk 伴奏を足す。明るい J-POP 寄りのモンタージェム伴奏（ギターのストローク、ドラム、ベース）も含め、スタイル条件トークンで分ける。
+2. PDMX でリズムと譜割りを学ぶ。`license_conflict` がなく重複を除いた全体で事前学習し、自作の J-POP 調の楽譜で微調整する。個別に投稿者オリジナルと確認した曲だけを足す。
+3. Lem と話し声で、声の基礎を学ぶ。
+4. 歌詞とメロディの対応を学ぶ。商用利用できる楽譜を、つくよみちゃん UTAU 音源でレンダリングした日本語歌声を使う。
+5. 最後に自作の Phonk 伴奏を足す。明るい J-POP 寄りのモンタージェム伴奏（ギターのストローク、ドラム、ベース）も含め、スタイル条件トークンで分ける。
 
 ## 8. main は一人が小さく入れる
 
