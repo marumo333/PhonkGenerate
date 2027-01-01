@@ -19,8 +19,10 @@ deno lint
 deno check src/cli.ts src/audio.ts src/check.ts src/compile.ts src/schema.ts src/voice.ts tests/phonk_test.ts
 deno test --allow-read tests
 python3 scripts/check.py
+python3 -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'
+python3 scripts/check_pins.py
 python3 -c 'from pipeline.evaluate import require_pinned; require_pinned()'
-python3 -m unittest pipeline.tests.test_pipeline pipeline.tests.test_eval_known
+python3 -m unittest pipeline.tests.test_pipeline pipeline.tests.test_eval_known pipeline.tests.test_render
 if command -v lake >/dev/null; then
   (cd formal && lake build)
 else

@@ -19,6 +19,10 @@ def main() -> None:
     parser.add_argument("command")
     parser.add_argument("--root", default="data")
     parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--ust")
+    parser.add_argument("--voicebank")
+    parser.add_argument("--wav")
+    parser.add_argument("--score-kind", default="self-made")
     args = parser.parse_args()
     root = Path(args.root)
     if args.command == "smoke-stage1":
@@ -45,6 +49,19 @@ def main() -> None:
         print(json.dumps(require_pinned(), indent=2))
     elif args.command == "download-pdmx":
         print(json.dumps(download_pdmx_archive(root), ensure_ascii=False, indent=2))
+    elif args.command == "render-tsukuyomi":
+        from pipeline.render_gate import judge_render, write_report
+        from pipeline.render_tsukuyomi import render_wav
+
+        if not args.ust or not args.voicebank or not args.wav:
+            raise SystemExit("render-tsukuyomi には --ust --voicebank --wav が要る")
+        labels = render_wav(Path(args.ust), Path(args.wav), Path(args.voicebank), args.score_kind)
+        # 100 cent は 2027-01-01 のレンダリング測定（最大 90 cent）に余裕を足した値。生成曲の合格線ではない。
+        report = judge_render(Path(args.wav), labels, pitch_tol_cents=100.0)
+        write_report(Path(args.wav).with_suffix(".gate.json"), report)
+        if not report["ok"]:
+            Path(args.wav).unlink(missing_ok=True)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         raise SystemExit("知らない command")
 

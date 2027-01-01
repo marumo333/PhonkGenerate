@@ -68,7 +68,7 @@ cd PhonkGenerate && deno task phonk render songs/midnight-run.json out/midnight-
 
 ## 検査
 
-Deno 2 と Python 3.13 が必要です。Python 側は numpy、scipy、torch、`librosa==1.1.0`、`mir_eval==0.8.2` を使います。smallBANG の取得も必要です。
+Deno 2 と Python 3.13 が必要です。Python の版は `requirements.txt` に固定してあります。torch は 2.16.0 です。smallBANG の取得も必要です。
 
 ```bash
 git submodule update --init --recursive

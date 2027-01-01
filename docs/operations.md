@@ -23,4 +23,17 @@
 - 段階 1 の手元手順と Modal の入口は [training-pipeline.md](training-pipeline.md)。
 - Freesound を取るときは、利用者が `FREESOUND_API_KEY` を環境変数に置く。鍵はリポジトリに書かない。
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
-- 評価の既知解答試験は Python 3.13 と、`librosa==1.1.0`、`mir_eval==0.8.2` が要る。`scripts/check.sh` は、この 2 つが無いと失敗する。
+- 実行環境は Python 3.13。CI、Modal、手元で同じにする。
+- 依存の版は `requirements.txt` に `==` で固定する。直接の依存も、librosa が引く numba、scikit-learn、soundfile、soxr なども対象。
+- CI は `torch==2.16.0` の CPU 版を入れたあと、`pip install -r requirements.txt` を実行する。
+- Modal の像も同じ `requirements.txt` を入れる。torch は 2.16.0。
+- 手元では次で入れる。
+
+```bash
+python3.13 -m pip install torch==2.16.0
+python3.13 -m pip install -r requirements.txt
+```
+
+- 評価の既知解答試験は、この固定版が無いと `scripts/check.sh` が失敗する。
+- 端末は MacBook Air（Apple M4、10コア CPU、ユニファイドメモリ 16GB）。GPU コア数は 8 か 10 か未確認。ファンレス。16GB の制限は推論にだけ掛かる。学習と微調整は Modal の A100。
+- 公開するモデルは Hugging Face に置く。商用利用は可。学習に使う音源は、商用利用と、その音源で学習したモデルの配布の両方を許すものに限る。

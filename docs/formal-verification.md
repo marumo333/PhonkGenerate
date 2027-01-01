@@ -21,7 +21,7 @@ librosa の DSP（FFT、pYIN、拍の追跡）を Lean で書き直す案は検�
 - Lean 4 には、Flocq や VCFloat のような成熟した浮動小数点誤差のライブラリが無い。
 - 音高検出と拍検出は経験則であり、形式仕様が無い。証明しても「それが音楽である」ことは示せない。
 
-Lean は `formal/` に閉じ、学習コードからは import しない。
+Lean は `formal/` に閉じ、学習コードからは import しない。Lean 側は、外部の DSP・信号処理ライブラリを使わない。LeanMathSigProc、gen740/fft、Faust の形式化、lean-ffmpeg は参考として見ただけで、依存にはしていない。
 
 Python 側の同じ判定は `pipeline/rights.py`、`pipeline/cost.py`、`pipeline/curriculum.py` にあり、`pipeline/tests/test_pipeline.py` が検査する。Lean は、その判定の骨格を証明する。Python の実装全体を Lean から抽出してはいない。
 

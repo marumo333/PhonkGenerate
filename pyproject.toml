@@ -1,0 +1,13 @@
+[project]
+name = "phonkgenerate"
+version = "0.0.0"
+requires-python = "==3.13.*"
+description = "日本語の歌詞で Phonk を作るための学習と評価"
+# 版の正本は requirements.txt。ここには直接使う名前だけを書く。
+dependencies = [
+  "numpy==2.5.5",
+  "scipy==1.18.1",
+  "librosa==1.1.0",
+  "mir_eval==0.8.2",
+  "torch==2.16.0",
+]

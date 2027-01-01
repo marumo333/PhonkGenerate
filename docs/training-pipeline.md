@@ -48,15 +48,21 @@ APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自�
 
 - PDMX の書庫取得（`download-pdmx`）と、CSV の矛盾除去・重複除去・J-POP 候補の非商用送り。
 - Lem の音声本体。権利文書だけ取った。
-- つくよみちゃんのレンダリング。UST からラベルを書くところまで。WAV は作らない。
+- つくよみちゃんのレンダリング。Python で WAV を作る。公式音源での測定は研究ログ。
 - 音響モデルの学習入口、費用上限、チェックポイント、safetensors 書き出し。
 - MLX への載せ替え。この Linux 環境に MLX は無い。
 
 ## つくよみちゃんのレンダリング
 
-OpenUtau を選ぶ。Linux で動き、UST と MusicXML を読める。2027-01-01 の公式配布は AppImage と tar.gz で、画面なしの公式 CLI は見当たらなかった。そのため `pipeline/render_tsukuyomi.py` の `render_wav` は TODO で止まる。権利がはっきりしない楽譜は、ラベル作成の時点で拒否する。
+経路は Python。UST と oto.ini を読み、音源の WAV を librosa で音高と長さを変え、重ねてつなぐ。OpenUtau と .NET は使わない。librosa のずらしで足りたので、WORLD 用の依存は足していない。
 
-音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。
+権利がはっきりしない楽譜は拒否する。品質ゲートに落ちた WAV は学習に入れない。各バッチから約 10 本を人が聴く。この作業ではその聴取はしていない。
+
+音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。2027-01-01 に取得した大きさは 382,922,630 バイト。zip のファイル名は Shift_JIS。
+
+```bash
+python3 -m pipeline render-tsukuyomi --ust 曲.ust --voicebank 音源フォルダ --wav out.wav --score-kind self-made
+```
 
 ## Modal での段階 1
 
