@@ -1,6 +1,7 @@
 """冪等な取得。同じハッシュのファイルがあれば取り直さない。"""
 from __future__ import annotations
 
+import shutil
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -54,7 +55,8 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
     with atomic_path(dest) as part:
         with urllib.request.urlopen(request, timeout=120) as response:
-            part.write_bytes(response.read())
+            with part.open("wb") as handle:
+                shutil.copyfileobj(response, handle, 1024 * 1024)
         digest = sha256_file(part)
         if expected_sha256 and digest != expected_sha256:
             raise ValueError(f"取得したファイルのハッシュが違う: {url}")

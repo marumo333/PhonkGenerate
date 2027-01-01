@@ -29,7 +29,7 @@ from pipeline.cost import STOP_USD
 from pipeline.diffusion import ShallowDiffusionAcoustic
 from pipeline.fsio import atomic_torch_save
 from pipeline.loops import decode_mono, onset_grid
-from pipeline.paths import cost_ledger_path, progress_path, train_dir
+from pipeline.paths import cost_ledger_path, pdmx_grids_path, progress_path, train_dir
 from pipeline.production import (
     STRETCH_MINUTES,
     load_ledger,
@@ -63,13 +63,26 @@ def _loop_bpm(path: Path) -> float | None:
 
 
 def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started: float, dry_run: bool = False) -> dict:
-    """自作のループだけで、指定のステップ数だけ進める。取得物や非商用の音は読まない。"""
+    """自作のループで、指定のステップ数だけ進める。段階 2 は PDMX の商用の曲のリズムも読む。
+
+    取得した音源と非商用の置き場は読まない。
+    """
     if stage not in {2, 5}:
         raise ValueError("パターンの段階ではない")
     audio = sorted((root / "commercial" / f"stage{stage}").glob("*.wav"))
     if not audio:
         raise RuntimeError(f"段階 {stage} の音声が無い")
     grids = np.stack([onset_grid(decode_mono(path), bpm=_loop_bpm(path)) for path in audio])
+    pdmx_songs = 0
+    if stage == 2:
+        cached = pdmx_grids_path(root)
+        if cached.exists():
+            with np.load(cached, allow_pickle=False) as data:
+                songs = data["grids"]
+            pdmx_songs = len(songs)
+            grids = np.concatenate([grids, songs])
+        elif not dry_run:
+            raise RuntimeError("段階 2 の PDMX の格子が無い")
     out = train_dir(root, dry_run=dry_run) / f"stage{stage}"
     checkpoint = out / "pattern.pt"
     start = checkpoint_step(checkpoint)
@@ -93,6 +106,7 @@ def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started
         "steps_done": start + ran_total,
         "wall_sec": wall,
         "loops": len(audio),
+        "pdmx_songs": pdmx_songs,
     }
 
 

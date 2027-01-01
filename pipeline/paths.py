@@ -22,5 +22,10 @@ def passed_path(root: Path, *, dry_run: bool) -> Path:
     return train_dir(root, dry_run=dry_run) / "passed.json"
 
 
+def pdmx_grids_path(root: Path) -> Path:
+    """PDMX の商用の曲から取ったリズムの格子。発音の位置だけが入る。"""
+    return Path(root) / "commercial" / "stage2" / "pdmx-grids.npz"
+
+
 def cost_ledger_path(root: Path) -> Path:
     return Path(root) / "production" / "ledger.json"

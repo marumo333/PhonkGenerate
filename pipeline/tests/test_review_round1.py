@@ -1,7 +1,9 @@
 """全体レビュー 1 周目で直した挙動。網にも GPU にも出ない。"""
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -127,6 +129,80 @@ class PinnedRevisionTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "コミット"):
                 pinned_revision("org/other", Path(tmp), lookup=lambda _id: "main")
         self.assertEqual(first, second)
+
+
+class PdmxRhythmTest(unittest.TestCase):
+    HEADER = "mid,title,composer_name,genres,license_url,license_conflict,subset:deduplicated\n"
+    PD = "https://creativecommons.org/publicdomain/zero/1.0/"
+
+    def rows(self) -> str:
+        return self.HEADER + "".join(
+            f"./mid/{name}.mid,{title},{composer},{genre},{url},{conflict},{dedup}\n"
+            for name, title, composer, genre, url, conflict, dedup in (
+                ("ok", "Minuet", "Bach", "classical", self.PD, "False", "True"),
+                ("jpop", "夜の歌", "x", "pop", self.PD, "False", "True"),
+                ("anime", "Theme", "x", "anime", self.PD, "False", "True"),
+                ("conflict", "Waltz", "x", "folk", self.PD, "True", "True"),
+                ("by-nc", "Reel", "x", "folk", "https://creativecommons.org/licenses/by-nc/4.0/", "False", "True"),
+                ("copy", "Minuet", "Bach", "classical", self.PD, "False", "False"),
+            )
+        )
+
+    def test_only_commercial_songs_are_chosen(self):
+        from pipeline.pdmx import split_rows
+
+        split = split_rows(io.StringIO(self.rows()))
+        self.assertEqual([row["mid"] for row in split["commercial"]], ["./mid/ok.mid"])
+        self.assertEqual(len(split["noncommercial"]), 4)
+
+    def test_missing_column_stops(self):
+        from pipeline.pdmx import split_rows
+
+        with self.assertRaisesRegex(RuntimeError, "重複の除去"):
+            split_rows(io.StringIO("mid,license_url,license_conflict\n"))
+
+    def test_archive_is_read_without_writing_files(self):
+        from pipeline.pdmx import commercial_grids
+
+        names = ("ok", "jpop", "anime", "conflict", "by-nc", "copy")
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "PDMX.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                _add(tar, "PDMX/PDMX.csv", self.rows().encode("utf-8"))
+                for name in names:
+                    _add(tar, f"PDMX/mid/{name}.mid", _midi([36, 60, 84] * 8))
+            grids = commercial_grids(archive)
+            self.assertEqual([path.name for path in Path(tmp).iterdir()], ["PDMX.tar.gz"])
+        self.assertEqual(grids.shape, (1, 128, 3))
+        self.assertEqual(grids[0, 0].tolist(), [1.0, 0.0, 0.0])
+        self.assertEqual(grids[0, 4].tolist(), [0.0, 1.0, 0.0])
+        self.assertEqual(grids[0, 8].tolist(), [0.0, 0.0, 1.0])
+
+    def test_other_meters_and_broken_files_are_skipped(self):
+        from pipeline.pdmx import rhythm_grid
+
+        self.assertIsNotNone(rhythm_grid(_midi([60] * 20)))
+        self.assertIsNone(rhythm_grid(_midi([60] * 20, meter=(3, 2))))
+        self.assertIsNone(rhythm_grid(_midi([60] * 4)))
+        self.assertIsNone(rhythm_grid(_midi([60] * 20)[:40]))
+        self.assertIsNone(rhythm_grid(b"not midi"))
+
+
+def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    member = tarfile.TarInfo(name)
+    member.size = len(data)
+    tar.addfile(member, io.BytesIO(data))
+
+
+def _midi(notes: list[int], *, meter: tuple[int, int] = (4, 2), division: int = 480) -> bytes:
+    """1 拍に 1 音。拍子は (分子, 分母の指数)。"""
+    track = bytearray([0, 0xFF, 0x58, 4, meter[0], meter[1], 24, 8])
+    for note in notes:
+        # 480 tick は可変長で 0x83 0x60。
+        track += bytes([0, 0x90, note, 80, 0x83, 0x60, note, 0])
+    track += bytes([0, 0xFF, 0x2F, 0])
+    header = b"MThd" + (6).to_bytes(4, "big") + bytes([0, 0, 0, 1]) + division.to_bytes(2, "big")
+    return header + b"MTrk" + len(track).to_bytes(4, "big") + bytes(track)
 
 
 if __name__ == "__main__":

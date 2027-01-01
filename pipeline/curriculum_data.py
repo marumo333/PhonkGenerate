@@ -6,12 +6,19 @@ from pathlib import Path
 
 import numpy as np
 
-from pipeline.download import download_stage1, download_tsukuyomi, tsukuyomi_voicebank
+from pipeline.download import (
+    download_pdmx_archive,
+    download_stage1,
+    download_tsukuyomi,
+    noncommercial_root_for,
+    tsukuyomi_voicebank,
+)
 from pipeline.eval_scores import MIN_PHRASES, assert_held_out, load_phrases, write_eval_scores
 from pipeline.fsio import atomic_savez, atomic_write_json
 from pipeline.loops import write_wav
 from pipeline.mel import HOP, SAMPLE_RATE, wav_to_mel
-from pipeline.paths import train_dir
+from pipeline.paths import pdmx_grids_path, train_dir
+from pipeline.pdmx import commercial_grids
 from pipeline.phonemes import all_morae, label_frames, phoneme_id, split_morae
 from pipeline.render_gate import judge_render
 from pipeline.render_tsukuyomi import bank_morae, render_wav
@@ -50,10 +57,18 @@ def _write_loops(directory: Path, root: Path, bpms, style: str, stage: int, pref
     return items
 
 
-def prepare_stage2(root: Path) -> dict:
-    """段階 2 は、自作の J-POP 調のループで学習する。PDMX は学習に使わない。"""
+def prepare_stage2(root: Path, *, dry_run: bool, noncommercial_root: Path | None = None) -> dict:
+    """自作の J-POP 調のループと、PDMX の商用利用できる曲のリズム。乾式は書庫を取らない。"""
     items = _write_loops(root / "commercial" / "stage2", root, STAGE2_BPMS, "bright-jpop", 2, "selfmade-jpop", 8)
-    return {"items": len(items)}
+    songs = 0
+    if not dry_run:
+        # 書庫には J-POP 候補も入るので、非商用の置き場に置き、展開せずに読む。
+        nc_root = noncommercial_root_for(root, noncommercial_root)
+        download_pdmx_archive(nc_root)
+        grids = commercial_grids(nc_root / "archives" / "PDMX.tar.gz")
+        atomic_savez(pdmx_grids_path(root), grids=grids)
+        songs = len(grids)
+    return {"items": len(items), "pdmx_songs": songs}
 
 
 def prepare_stage5(root: Path) -> dict:
@@ -175,7 +190,7 @@ def render_eval_phrases(root: Path, bank: Path, *, limit: int | None = None) -> 
 
 def prepare_curriculum(root: Path, *, dry_run: bool, noncommercial_root: Path | None = None) -> dict:
     stage1 = download_stage1(root, noncommercial_root)
-    stage2 = prepare_stage2(root)
+    stage2 = prepare_stage2(root, dry_run=dry_run, noncommercial_root=noncommercial_root)
     singing = prepare_singing(root, dry_run=dry_run)
     stage5 = prepare_stage5(root)
     from pipeline.dataset_audio import commercial_audio_paths, precompute_vocoder_cache
