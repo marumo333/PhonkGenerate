@@ -1,10 +1,21 @@
 # PhonkGenerate
 
-日本語と英語の声が入った Phonk を、手元のパソコンだけで作るツールです。短い楽譜（JSON）を書くと、検査してから WAV にします。音楽生成 AI は使いません。
+日本語の歌詞で Phonk を作れる OSS。
 
-設計の理由と、まだできていないことは [design.md](design.md) にあります。
+目指すのは、日本語歌詞の歌声が入った Phonk を、手元の Mac で生成できるオリジナルの音楽モデルです。モデルの重みはまだありません。判断の規則、成功の測り方、実験の記録は次の文書にあります。
 
-## 使い方
+| 文書 | 内容 |
+|---|---|
+| [docs/design-principles.md](docs/design-principles.md) | 判断に使う原則 |
+| [docs/project-goals.md](docs/project-goals.md) | プロジェクト全体と各部の成功の測り方 |
+| [docs/empirical-research.md](docs/empirical-research.md) | 案を測って残す研究ログ |
+| [docs/architecture.md](docs/architecture.md) | 決まっている構成と未決定事項 |
+
+エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
+
+いま `main` で動くのは、楽譜（JSON）から WAV を作るツールです。音楽生成モデルは使いません。声は話し声で、メロディは歌えません。このツールの設計は [design.md](design.md) にあります。楽譜ツールと自前モデルをどう並べるかは未決定です。
+
+## 使い方（現行の楽譜ツール）
 
 必要なもの: macOS（声の生成に `say` を使うため）、[Deno](https://deno.com/) 2
 
