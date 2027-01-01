@@ -182,5 +182,10 @@ def _validate(value: object, schema: dict, path: str) -> None:
             raise ValueError(f"{path} が短すぎる")
         if "enum" in schema and value not in schema["enum"]:
             raise ValueError(f"{path} は許した値ではない")
+        if "pattern" in schema:
+            import re
+
+            if re.fullmatch(schema["pattern"], value) is None:
+                raise ValueError(f"{path} は許した形ではない")
         return
     raise ValueError(f"{path} の型定義が無い")

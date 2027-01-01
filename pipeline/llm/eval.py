@@ -1,0 +1,98 @@
+"""曲プラン LLM の評価。CPU で、形、意図、歌詞、速さを見る。"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from pipeline.llm.filters import _ngrams
+from pipeline.llm.plans import make_plan
+from pipeline.song_plan import validate_plan
+
+
+def intent_pass(plan: dict, expect: dict) -> bool:
+    if "bpm" in expect and plan.get("bpm") != expect["bpm"]:
+        return False
+    if "bpm_range" in expect:
+        low, high = expect["bpm_range"]
+        if not (low <= int(plan.get("bpm", -1)) <= high):
+            return False
+    if "mode" in expect and plan.get("mode") != expect["mode"]:
+        return False
+    if "key" in expect and plan.get("key") != expect["key"]:
+        return False
+    if "vocal" in expect and plan.get("vocal") != expect["vocal"]:
+        return False
+    if "style_any" in expect and not any(style in plan.get("style", []) for style in expect["style_any"]):
+        return False
+    return True
+
+
+def distinct_n(texts: list[str], n: int = 2) -> float:
+    grams = []
+    for text in texts:
+        folded = text.replace("\n", "")
+        grams.extend(folded[i : i + n] for i in range(max(0, len(folded) - n + 1)))
+    if not grams:
+        return 0.0
+    return len(set(grams)) / len(grams)
+
+
+def copy_rate(texts: list[str], references: list[str]) -> float:
+    if not texts:
+        return 0.0
+    copied = 0
+    ref_grams = set()
+    for reference in references:
+        ref_grams |= _ngrams(reference, 8)
+    for text in texts:
+        if _ngrams(text, 8) & ref_grams:
+            copied += 1
+    return copied / len(texts)
+
+
+def evaluate_items(items: list[dict], *, predict=None) -> dict:
+    predict = predict or (lambda prompt: make_plan(prompt, seed=0))
+    parsed = 0
+    schema_ok = 0
+    intent_ok = 0
+    lyrics = []
+    began = time.perf_counter()
+    tokens = 0
+    for item in items:
+        plan = predict(item["prompt"])
+        if isinstance(plan, dict):
+            parsed += 1
+            try:
+                validate_plan({key: plan[key] for key in plan if not str(key).startswith("_")})
+                schema_ok += 1
+            except ValueError:
+                pass
+            if intent_pass(plan, item.get("expect") or {}):
+                intent_ok += 1
+            lyrics.append(str(plan.get("lyrics") or ""))
+            tokens += len(str(plan))
+    elapsed = max(1e-6, time.perf_counter() - began)
+    peak = None
+    try:
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    except Exception:
+        peak = None
+    total = max(1, len(items))
+    return {
+        "items": len(items),
+        "json_parse_pct": parsed / total,
+        "schema_pct": schema_ok / total,
+        "intent_pct": intent_ok / total,
+        "distinct_2": distinct_n(lyrics, 2),
+        "copy_rate": copy_rate(lyrics, ["なつのひかりがまぶしい"]),
+        "tokens_per_sec": tokens / elapsed,
+        "peak_rss": peak,
+    }
+
+
+def write_eval(path: Path, report: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

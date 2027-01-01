@@ -59,6 +59,17 @@ class SongPlanSchemaTest(unittest.TestCase):
 
     def test_bpm_outside_schema_fails(self):
         plan = _valid()
-        plan["bpm"] = 90
+        plan["bpm"] = 60
         with self.assertRaises(ValueError):
             validate_plan(plan)
+
+    def test_flat_chord_name_fails(self):
+        plan = _valid()
+        plan["chords"] = ["Bb", "F", "Gm", "D#"]
+        with self.assertRaises(ValueError):
+            validate_plan(plan)
+
+    def test_sharp_chord_name_passes(self):
+        plan = _valid()
+        plan["chords"] = ["A#", "F", "Gm", "D#"]
+        validate_plan(plan)

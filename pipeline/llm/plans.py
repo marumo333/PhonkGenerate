@@ -1,0 +1,211 @@
+"""規則で曲プラン JSON を作る。コード名はシャープだけを使う。"""
+from __future__ import annotations
+
+import random
+import re
+from pathlib import Path
+
+from pipeline.song_plan import validate_plan
+
+FLAT_TO_SHARP = {"Bb": "A#", "Eb": "D#", "Ab": "G#", "Db": "C#", "Gb": "F#", "B♭": "A#", "E♭": "D#", "A♭": "G#", "D♭": "C#", "G♭": "F#"}
+KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+MAJOR_CHORDS = {
+    "C": ["C", "G", "Am", "F"],
+    "G": ["G", "D", "Em", "C"],
+    "D": ["D", "A", "Bm", "G"],
+    "A": ["A", "E", "F#m", "D"],
+    "E": ["E", "B", "C#m", "A"],
+    "F": ["F", "C", "Dm", "A#"],
+    "A#": ["A#", "F", "Gm", "D#"],
+    "D#": ["D#", "A#", "Cm", "G#"],
+    "G#": ["G#", "D#", "Fm", "C#"],
+    "C#": ["C#", "G#", "A#m", "F#"],
+    "F#": ["F#", "C#", "D#m", "B"],
+    "B": ["B", "F#", "G#m", "E"],
+}
+MINOR_CHORDS = {
+    "A": ["Am", "F", "C", "G"],
+    "E": ["Em", "C", "G", "D"],
+    "B": ["Bm", "G", "D", "A"],
+    "D": ["Dm", "A#", "F", "C"],
+    "G": ["Gm", "D#", "A#", "F"],
+    "C": ["Cm", "G#", "D#", "A#"],
+    "F": ["Fm", "C#", "G#", "D#"],
+    "F#": ["F#m", "D", "A", "E"],
+    "C#": ["C#m", "A", "E", "B"],
+    "G#": ["G#m", "E", "B", "F#"],
+    "D#": ["D#m", "B", "F#", "C#"],
+    "A#": ["A#m", "F#", "C#", "G#"],
+}
+
+LYRIC_LINES = [
+    "なつのひかりがまぶしい",
+    "よるのかぜがほおをなでる",
+    "きみのこえがまだきこえる",
+    "あしたへつづくみちをゆく",
+    "あめのにおいがまちをつつむ",
+    "ほしぞらのしたでめをとじる",
+    "はしれこのままよるをぬけて",
+    "わすれないでとくちずさむ",
+]
+
+
+def normalize_key_token(text: str) -> str | None:
+    for flat, sharp in FLAT_TO_SHARP.items():
+        if flat in text:
+            return sharp
+    match = re.search(r"([A-G]#?)\s*(?:マイナー|メジャー|minor|major)?", text)
+    if match and match.group(1) in KEYS:
+        return match.group(1)
+    return None
+
+
+def _bpm_from_prompt(prompt: str, rng: random.Random) -> int:
+    match = re.search(r"(\d{2,3})\s*BPM|BPM\s*(\d{2,3})|テンポは\s*(\d{2,3})", prompt, flags=re.IGNORECASE)
+    if match:
+        value = next(group for group in match.groups() if group)
+        return max(70, min(180, int(value)))
+    if any(word in prompt for word in ("ゆっくり", "バラード", "ローファイ", "チル", "静か")):
+        return rng.choice([70, 80, 90, 96])
+    if any(word in prompt for word in ("激し", "攻撃", "筋トレ", "170", "165")):
+        return rng.choice([155, 160, 165, 170])
+    if "夏" in prompt or "明るい" in prompt:
+        return rng.choice([130, 132, 134, 136])
+    return rng.choice([120, 124, 128, 132, 136])
+
+
+def _style(prompt: str) -> list[str]:
+    if "ドリフト" in prompt or "drift" in prompt.lower():
+        return ["drift-phonk", "dark-phonk"]
+    if "ブラジル" in prompt or "brazilian" in prompt.lower():
+        return ["brazilian-funk", "montagem"]
+    if "ローファイ" in prompt or "lofi" in prompt.lower() or "ローファイ" in prompt:
+        return ["lofi"]
+    if any(word in prompt for word in ("ダーク", "暗い", "フォンク", "phonk", "Phonk", "ホラー")):
+        return ["dark-phonk"]
+    if "J-POP" in prompt or "ジェイポップ" in prompt:
+        return ["bright-jpop"]
+    if "モンター" in prompt or "モンタージュ" in prompt:
+        return ["montagem", "bright-jpop"]
+    return ["montagem", "bright-jpop"]
+
+
+def _mood_words(prompt: str) -> list[str]:
+    found = []
+    for word in ("切ない", "明るい", "暗い", "激しい", "静か", "楽しい"):
+        if word in prompt:
+            found.append(word)
+    return found or ["ふつう"]
+
+
+def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
+    rng = random.Random(seed)
+    style = _style(prompt)
+    dark = any(token in style for token in ("dark-phonk", "drift-phonk"))
+    mode = "minor" if dark or "マイナー" in prompt or "切ない" in prompt and "明るい" not in prompt else "major"
+    if "メジャー" in prompt or "明るい" in prompt:
+        mode = "major" if "マイナー" not in prompt else mode
+    if "マイナー" in prompt:
+        mode = "minor"
+    key = normalize_key_token(prompt) or rng.choice(KEYS)
+    bpm = _bpm_from_prompt(prompt, rng)
+    vocal = not any(word in prompt for word in ("インスト", "ボーカルなし", "歌声なし"))
+    male = "男性" in prompt
+    chords = (MINOR_CHORDS if mode == "minor" else MAJOR_CHORDS)[key]
+    instruments = ["drums", "bass"]
+    if "piano" in prompt.lower() or "ピアノ" in prompt:
+        instruments.append("piano")
+    if dark:
+        instruments.extend(["distorted-808", "cowbell", "lofi-tape"])
+        if "drift-phonk" in style:
+            instruments.append("drift-phonk")
+    elif "lofi" in style:
+        instruments.extend(["piano", "lofi-tape"])
+    else:
+        instruments.extend(["guitar-strum"])
+    if vocal:
+        instruments.append("female-vocal")
+    # 重複を除く
+    uniq = []
+    for name in instruments:
+        if name not in uniq:
+            uniq.append(name)
+    sections = [
+        {"name": "intro", "bars": 4},
+        {"name": "verse", "bars": 8},
+        {"name": "chorus", "bars": 8},
+        {"name": "outro", "bars": 4},
+    ]
+    text = lyrics or "\n".join(rng.sample(LYRIC_LINES, 4))
+    plan = {
+        "bpm": bpm,
+        "key": key,
+        "mode": mode,
+        "style": style,
+        "sections": sections,
+        "chords": chords,
+        "lyrics": text,
+        "lyrics_language": "ja",
+        "vocal": vocal,
+        "vocal_style": "male" if male else ("female-dark" if dark else "female-bright"),
+        "length_sec": 90,
+        "instruments": uniq,
+        "mood": _mood_words(prompt),
+    }
+    # mood はスキーマ外。検査の前に外し、呼び出し側が必要なら別に持つ。
+    mood = plan.pop("mood")
+    validate_plan(plan)
+    plan_with_mood = dict(plan)
+    plan_with_mood["_mood"] = mood
+    return plan
+
+
+def export_plans(count: int, path: Path, *, seed: int = 0) -> int:
+    """教師に渡すプランを JSONL に書く。各行は plan_id と plan。"""
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = make_plans(count, seed=seed)
+    with path.open("w", encoding="utf-8") as handle:
+        for index, row in enumerate(rows):
+            plan = dict(row["plan"])
+            plan.pop("_mood", None)
+            handle.write(json.dumps({"plan_id": f"p{seed}-{index:05d}", "plan": plan}, ensure_ascii=False) + "\n")
+    return count
+
+
+def make_plans(count: int, *, seed: int = 0, prompts: list[str] | None = None) -> list[dict]:
+    rng = random.Random(seed)
+    rows = []
+    for index in range(count):
+        prompt = prompts[index] if prompts else rng.choice(
+            [
+                "夏っぽい明るい曲",
+                "ダークなフォンク",
+                "夜のドライブのドリフトフォンク",
+                "ローファイで落ち着いた曲",
+                "ブラジルファンクで明るく",
+                "モンタージュで踊れる曲",
+            ]
+        )
+        plan = make_plan(prompt, seed=seed + index)
+        plan.pop("_mood", None)
+        rows.append({"prompt": prompt, "plan": plan})
+    return rows
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="教師に渡す曲プランを JSONL に書き出す")
+    parser.add_argument("--export", type=int, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--seed", type=int, default=20270102)
+    args = parser.parse_args(argv)
+    written = export_plans(args.export, args.out, seed=args.seed)
+    print(f"{written} plans -> {args.out}")
+
+
+if __name__ == "__main__":
+    main()
+

@@ -55,7 +55,7 @@ CI は Python 3.13 で `requirements.txt` を入れ、既知解答の試験を�
 | ダークなフォンク | 短調、カウベル |
 | なんかいい感じの曲 | 既定が安全な範囲に入る |
 
-LLM の具体名は未決定。CI は決定的な規則の偽バックエンドと、スキーマ検査を走らせる。本物の MLX バックエンドは同じ interface の TODO で、temperature 0 と固定 seed で走らせる。歌詞の内容を見るゲートは置かない。成人向け表現の可否は [rights.md](rights.md) のゾーニングの条件であり、曲プランの意図検査ではない。
+曲プラン LLM の学習手順は [song-plan-llm.md](song-plan-llm.md)。CI は決定的な規則の偽バックエンドと、スキーマ検査を走らせる。本物の MLX バックエンドは同じ interface の TODO で、temperature 0 と固定 seed で走らせる。歌詞の内容を見るゲートは置かない。成人向け表現の可否は [rights.md](rights.md) のゾーニングの条件であり、曲プランの意図検査ではない。
 
 ## 使わないもの
 

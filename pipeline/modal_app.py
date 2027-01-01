@@ -786,8 +786,169 @@ def bench_gpus() -> dict:
     return report
 
 
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    gpu="H100",
+    cpu=2.0,
+    memory=32768,
+    timeout=7200,
+    volumes={"/data": commercial},
+)
+def llm_teacher_h100(plan_count: int = 20, requests_each: int = 2, dry: bool = True) -> dict:
+    from pipeline.llm.dataset import write_dataset
+    from pipeline.llm.estimate import write_estimate
+
+    commercial.reload()
+    manifest = write_dataset(Path("/data"), plan_count=plan_count, requests_each=requests_each, seed=20270102)
+    estimate = write_estimate(Path("/data/production/llm-estimate.json"))
+    commercial.commit()
+    return {"manifest": manifest, "estimate": estimate, "dry": dry}
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    gpu="H100",
+    cpu=2.0,
+    memory=32768,
+    timeout=7200,
+    volumes={"/data": commercial},
+)
+def llm_lora_h100(steps: int = 10, dry: bool = True) -> dict:
+    import json
+
+    from pipeline.llm.lora_train import CANDIDATES, train_lora
+
+    commercial.reload()
+    rows = [json.loads(line) for line in Path("/data/llm/train.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    reports = {}
+    for name, model_id in CANDIDATES.items():
+        reports[name] = train_lora(
+            rows,
+            rows[:4],
+            Path("/data/llm/candidates") / name,
+            model_id=model_id,
+            steps=steps,
+            lora=name != "C",
+        )
+    commercial.commit()
+    return {"reports": reports, "dry": dry}
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=2.0,
+    memory=8192,
+    timeout=3600,
+    volumes={"/data": commercial},
+)
+def llm_eval_cpu(limit: int = 10) -> dict:
+    from pipeline.llm.dataset import load_eval_items
+    from pipeline.llm.eval import evaluate_items, write_eval
+
+    commercial.reload()
+    report = evaluate_items(load_eval_items()[:limit])
+    write_eval(Path("/data/llm/eval-report.json"), report)
+    commercial.commit()
+    return report
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=1.0,
+    memory=4096,
+    timeout=7200,
+    volumes={"/data": commercial},
+)
+def llm_dry() -> dict:
+    from pipeline.llm.dataset import write_dataset
+    from pipeline.llm.estimate import write_estimate
+    from pipeline.llm.plans import export_plans
+
+    commercial.reload()
+    export_plans(20, Path("/data/llm/plans.jsonl"), seed=20270102)
+    # 乾式は仮の依頼文。本番の教師 JSONL は llm-ingest で取り込む。
+    manifest = write_dataset(Path("/data"), plan_count=20, requests_each=2, seed=20270102)
+    estimate = write_estimate(Path("/data/production/llm-estimate.json"))
+    commercial.commit()
+    trained = llm_lora_h100.remote(10, True)
+    evaluated = llm_eval_cpu.remote(10)
+    return {"manifest": manifest, "estimate": estimate, "trained": trained, "eval": evaluated, "dry": True}
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=2.0,
+    memory=8192,
+    timeout=3600,
+    volumes={"/data": commercial},
+)
+def llm_ingest_remote(plans_text: str, teacher_files: dict) -> dict:
+    from pipeline.llm.ingest import ingest_teacher
+
+    commercial.reload()
+    root = Path("/data")
+    plans_path = root / "llm" / "plans.jsonl"
+    teacher_dir = root / "llm" / "teacher"
+    plans_path.parent.mkdir(parents=True, exist_ok=True)
+    teacher_dir.mkdir(parents=True, exist_ok=True)
+    plans_path.write_text(plans_text, encoding="utf-8")
+    for name, text in teacher_files.items():
+        (teacher_dir / name).write_text(text, encoding="utf-8")
+    manifest = ingest_teacher(root, plans_path=plans_path, teacher_dir=teacher_dir)
+    commercial.commit()
+    return manifest
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=1.0,
+    memory=4096,
+    timeout=86400,
+    volumes={"/data": commercial},
+)
+def llm_gen() -> dict:
+    from pipeline.llm.estimate import write_estimate
+    from pipeline.llm.plans import export_plans
+
+    commercial.reload()
+    written = export_plans(1600, Path("/data/llm/plans.jsonl"), seed=20270102)
+    estimate = write_estimate(Path("/data/production/llm-estimate.json"))
+    commercial.commit()
+    return {"plans": written, "path": "/data/llm/plans.jsonl", "estimate": estimate, "teacher": "external"}
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=1.0,
+    memory=4096,
+    timeout=86400,
+    volumes={"/data": commercial},
+)
+def llm_train_ab() -> dict:
+    return llm_lora_h100.remote(800, False)
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=1.0,
+    memory=4096,
+    timeout=3600,
+    volumes={"/data": commercial},
+)
+def llm_eval() -> dict:
+    return llm_eval_cpu.remote(100)
+
+
 @app.local_entrypoint()
-def main(action: str = "stage1-smoke", steps: int = 20):
+def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher_dir: str = ""):
     if action == "prepare-stage1":
         print(prepare_stage1.remote())
     elif action == "stage1-smoke":
@@ -828,7 +989,36 @@ def main(action: str = "stage1-smoke", steps: int = 20):
 
         run_preflight(require_lean=True)
         print(orchestrate_curriculum.remote(False))
+    elif action == "llm-dry":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(llm_dry.remote())
+    elif action == "llm-gen":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(llm_gen.remote())
+    elif action == "llm-train-ab":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(llm_train_ab.remote())
+    elif action == "llm-eval":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(llm_eval.remote())
+    elif action == "llm-ingest":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        if not plans or not teacher_dir:
+            raise SystemExit("llm-ingest には --plans と --teacher-dir が要る")
+        plans_text = Path(plans).read_text(encoding="utf-8")
+        teacher_files = {path.name: path.read_text(encoding="utf-8") for path in sorted(Path(teacher_dir).glob("*.jsonl"))}
+        print(llm_ingest_remote.remote(plans_text, teacher_files))
     else:
         raise SystemExit(
-            "action は run-curriculum-dry / run-curriculum / prepare-stage1 / bench-a100 / bench-gpus"
+            "action は run-curriculum-dry / run-curriculum / prepare-stage1 / bench-a100 / bench-gpus / llm-dry / llm-gen / llm-ingest / llm-train-ab / llm-eval"
         )
