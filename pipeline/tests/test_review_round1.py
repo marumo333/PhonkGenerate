@@ -527,6 +527,12 @@ class RoundFourTest(unittest.TestCase):
             self.assertIn("bpm-mismatch", check_pair(request, plan), request)
         self.assertIn("key-mismatch", check_pair("Cマイナーのインスト", plan))
 
+    def test_sharp_and_flat_spellings_are_read_as_keys(self):
+        from pipeline.llm.plans import normalize_key_token
+
+        for text in ("キーはF#", "キーはF♯", "キーはFシャープ", "F♯マイナー", "Ｆ＃マイナー", "キーはGフラット"):
+            self.assertEqual(normalize_key_token(text), "F#", text)
+
     def test_parentheses_with_letters_are_not_a_life_span(self):
         from pipeline.pd_composers import death_year
 

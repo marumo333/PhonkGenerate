@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 import re
+import unicodedata
 from pathlib import Path
 
 from pipeline.song_plan import validate_plan
@@ -59,6 +60,10 @@ _KEY_PATTERNS = (
 
 def normalize_key_token(text: str) -> str | None:
     """キーの指定だけを拾う。BPM や単語の中の A〜G は拾わない。"""
+    # 全角の記号や読みで書いたシャープとフラットも同じに読む。
+    text = unicodedata.normalize("NFKC", text).replace("♯", "#")
+    text = re.sub(r"(?<=[A-G])\s*(?:シャープ|sharp)", "#", text)
+    text = re.sub(r"(?<=[A-G])\s*(?:フラット|flat)", "b", text)
     for pattern in _KEY_PATTERNS:
         match = pattern.search(text)
         if match:
