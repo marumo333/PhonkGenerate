@@ -99,6 +99,37 @@ class RhythmJudgeTest(unittest.TestCase):
         judged = rhythm_items(items)
         self.assertEqual([item["id"] for item in judged], ["synth-phonk-120"])
 
+    def test_freesound_calibration_judges_tempo_only(self):
+        from pipeline.train_production import calibration_checks
+
+        item = {
+            "id": "freesound-1",
+            "ref_source": "name-or-tag",
+            "ref_bpm": 120.0,
+            "ref_beats": [0.0, 0.5],
+            "rhythm_judge": True,
+        }
+        self.assertEqual(calibration_checks(item), ("tempo",))
+
+    def test_synth_calibration_judges_tempo_and_beat_grid(self):
+        from pipeline.train_production import calibration_checks
+
+        item = {
+            "id": "synth-phonk-120",
+            "ref_source": "synthesis",
+            "ref_bpm": 120.0,
+            "ref_beats": [0.0, 0.5],
+            "rhythm_judge": True,
+        }
+        self.assertEqual(calibration_checks(item), ("tempo", "beats"))
+
+    def test_stage_one_does_not_pass_on_reference_material(self):
+        from pipeline.train_production import stage1_passed
+
+        self.assertFalse(stage1_passed(generated_audio=False, generated_ok=True))
+        self.assertFalse(stage1_passed(generated_audio=True, generated_ok=False))
+        self.assertTrue(stage1_passed(generated_audio=True, generated_ok=True))
+
 
 class BenchCostTest(unittest.TestCase):
     def test_projection_uses_the_cap_formula(self):
@@ -110,3 +141,13 @@ class BenchCostTest(unittest.TestCase):
         self.assertTrue(report["fits_cap"])
         over = project_cost(sec_per_step=0.4308, steps=400_000)
         self.assertFalse(over["fits_cap"])
+
+    def test_cap_projection_uses_the_measured_vocoder_cost(self):
+        from pipeline.bench import VOCODER_MEASURED_COST_USD, combined_projection
+
+        report = combined_projection(acoustic_sec_per_step=0.1188, acoustic_steps=500_000)
+        self.assertAlmostEqual(VOCODER_MEASURED_COST_USD, 11.97, places=2)
+        self.assertAlmostEqual(
+            report["combined_usd"],
+            cost_usd(500_000, 0.1188) + VOCODER_MEASURED_COST_USD,
+        )

@@ -41,12 +41,14 @@ def train_stage1(
     sec_per_step_for_cap: float | None = None,
     manifest_items: list[dict] | None = None,
     device: str | None = None,
+    grids: np.ndarray | None = None,
 ) -> dict:
     if manifest_items is not None:
         assert_commercial_clean(manifest_items)
     torch.manual_seed(seed)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    grids = grids_from_audio(audio_paths)
+    if grids is None:
+        grids = grids_from_audio(audio_paths)
     # 入力は最後のステップを除き、目標は 1 つずらす。
     inputs = torch.tensor(grids[:, :-1, :], dtype=torch.float32, device=device)
     targets = torch.tensor(grids[:, 1:, :], dtype=torch.float32, device=device)

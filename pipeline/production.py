@@ -14,7 +14,8 @@ from pipeline.curriculum import stage_allowed
 
 CHUNK_STEPS = 100
 VOCODER_MAX_STEPS = 110_000
-ACOUSTIC_SEC_PER_STEP = 0.1188
+# 880c1b3 の A100 測定。最適化後の値は bench-a100 が測るまで、この値で上限を見る。
+ACOUSTIC_SEC_PER_STEP = 1.0116
 VOCODER_SEC_PER_STEP = 0.4308
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,13 +36,38 @@ def save_ledger(path: Path, ledger: dict) -> None:
     path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def record_chunk(path: Path, *, stage: int, steps_done: int, sec_per_step: float, spent_usd: float) -> dict:
+def record_chunk(
+    path: Path,
+    *,
+    stage: int,
+    steps_done: int,
+    sec_per_step: float,
+    spent_usd: float,
+    wall_sec: float | None = None,
+    billed: float | None = None,
+) -> dict:
     ledger = load_ledger(path)
     ledger["spent_usd"] = spent_usd
-    ledger.setdefault("stages", {})[str(stage)] = {
+    entry = {
         "steps_done": steps_done,
         "sec_per_step": sec_per_step,
     }
+    if wall_sec is not None:
+        entry["gpu_wall_sec"] = wall_sec
+    if billed is not None:
+        entry["billed_usd"] = billed
+        ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) + billed
+    ledger.setdefault("stages", {})[str(stage)] = entry
+    chunks = ledger.setdefault("chunks", [])
+    chunks.append(
+        {
+            "stage": stage,
+            "steps_done": steps_done,
+            "gpu_wall_sec": wall_sec,
+            "billed_usd": billed,
+            "spent_usd": spent_usd,
+        }
+    )
     save_ledger(path, ledger)
     return ledger
 

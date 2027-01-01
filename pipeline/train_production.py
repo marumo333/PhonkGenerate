@@ -9,11 +9,12 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from pipeline.cost import CAP_USD, cost_usd
+from pipeline.cost import CAP_USD, billed_usd, cost_usd
 from pipeline.curriculum import stage_allowed
 from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
 from pipeline.evaluate import beat_f_measure, detect_tempo_beats
 from pipeline.loops import decode_mono
+from pipeline.stage1 import grids_from_audio, train_stage1
 from pipeline.mel import HOP, SAMPLE_RATE, wav_to_mel
 from pipeline.production import (
     ACOUSTIC_SEC_PER_STEP,
@@ -55,18 +56,27 @@ def commercial_stage_paths(root: Path, stage: int) -> tuple[list[Path], list[dic
 
 
 def rhythm_items(items: list[dict]) -> list[dict]:
-    """参照テンポと参照拍がある項目だけを、リズムの判定に使う。"""
-    return [
-        item
-        for item in items
-        if item.get("rhythm_judge") and item.get("ref_bpm") and item.get("ref_beats")
-    ]
+    """参照テンポがある項目を、判定器の校正に使う。段階の合格には使わない。"""
+    return [item for item in items if item.get("rhythm_judge") and item.get("ref_bpm")]
+
+
+def calibration_checks(item: dict) -> tuple[str, ...]:
+    """Freesound はテンポだけ。自作ループはテンポと拍の格子。"""
+    if item.get("ref_source") == "synthesis" or str(item.get("id", "")).startswith("synth-"):
+        return ("tempo", "beats")
+    return ("tempo",)
+
+
+def stage1_passed(*, generated_audio: bool, generated_ok: bool) -> bool:
+    """段階 1 の合格は、モデルが音声を出したあと、その生成音声だけで決める。"""
+    return generated_audio and generated_ok
 
 
 def rhythm_report(root: Path, items: list[dict]) -> dict:
-    """ラベルのあるループ音声を、参照テンポと参照拍に突き合わせる。
+    """ラベルのあるループ音声で、判定器を校正する。段階の合格には使わない。
 
-    段階 1 のパターンモデルは音声を出さない。ここで見るのは、ラベル付き素材の拍である。
+    Freesound はテンポだけを見る。自作ループはテンポと拍の格子を見る。
+    段階 1 のパターンモデルは、まだ音声を出さない。
     """
     judged = rhythm_items(items)
     if not judged:
@@ -85,18 +95,16 @@ def rhythm_report(root: Path, items: list[dict]) -> dict:
             path = root / item["path"]
             audio = decode_mono(path, SAMPLE_RATE)
             tempo, beats = detect_tempo_beats(audio, SAMPLE_RATE)
-            reference = np.asarray(item["ref_beats"], dtype=np.float64)
-            f_measure = beat_f_measure(reference, beats)
             tempo_error = abs(float(tempo) - float(item["ref_bpm"]))
-            ok = f_measure >= BEAT_F_MIN and tempo_error <= TEMPO_ERR_MAX
-            row.update(
-                {
-                    "tempo": tempo,
-                    "tempo_error": tempo_error,
-                    "beat_f": f_measure,
-                    "passed": ok,
-                }
-            )
+            checks = calibration_checks(item)
+            ok = tempo_error <= TEMPO_ERR_MAX
+            row.update({"tempo": tempo, "tempo_error": tempo_error, "checks": list(checks)})
+            if "beats" in checks:
+                reference = np.asarray(item["ref_beats"], dtype=np.float64)
+                f_measure = beat_f_measure(reference, beats)
+                ok = ok and f_measure >= BEAT_F_MIN
+                row["beat_f"] = f_measure
+            row["passed"] = ok
         except Exception as error:
             ok = False
             row["error"] = f"{type(error).__name__}: {error}"
@@ -108,65 +116,108 @@ def rhythm_report(root: Path, items: list[dict]) -> dict:
         "judged": len(rows),
         "beat_f_min": BEAT_F_MIN,
         "tempo_err_max": TEMPO_ERR_MAX,
-        "note": "判定はラベル付き素材の音声。パターンモデルの生成拍ではない。",
+        "role": "judge-calibration",
+        "note": "素材の音声による校正。段階の合格ではない。",
     }
 
 
-def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_chunks: int = 20) -> dict:
-    ledger_path = root / "production" / "ledger.json"
-    ledger = load_ledger(ledger_path)
-    if not stage_allowed(1, True):
-        raise RuntimeError("段階 1 を始められない")
+def cache_stage1_grids(root: Path) -> Path:
+    """音声から格子を作る。CPU 側で一度だけ行い、A100 では読まない。"""
     paths, items = commercial_stage_paths(root, 1)
     if not paths:
         raise RuntimeError("段階 1 の商用音声が無い。先に prepare-stage1 を実行する。")
+    grids = grids_from_audio(paths)
+    dest = root / "production" / "stage1" / "grids.npy"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    np.save(dest, grids)
+    (dest.parent / "grid-count.json").write_text(json.dumps({"items": len(items)}) + "\n", encoding="utf-8")
+    return dest
+
+
+def train_stage1_chunk(root: Path, *, chunk_steps: int = CHUNK_STEPS, container_started: float | None = None) -> dict:
+    """A100 の内側。格子とチェックポイントを読み、GPU の学習だけを行う。"""
+    began = time.time() if container_started is None else container_started
+    ledger_path = root / "production" / "ledger.json"
+    ledger = load_ledger(ledger_path)
+    paths, items = commercial_stage_paths(root, 1)
+    grid_path = root / "production" / "stage1" / "grids.npy"
+    if not grid_path.exists():
+        raise RuntimeError("段階 1 の格子が無い。先に CPU 側で格子を作る。")
+    grids = np.load(grid_path)
     out_dir = root / "production" / "stage1"
     checkpoint = out_dir / "stage1.pt"
     start = resume_step(ledger, 1)
-    spent = float(ledger.get("spent_usd", 0.0))
-    reports = []
-    sec_per_step = None
-    for _ in range(max_chunks):
-        if sec_per_step is not None and not allow_chunk(start, chunk_steps, sec_per_step):
-            break
-        if spent >= CAP_USD:
-            break
-        began = time.perf_counter()
-        report = train_stage1(
-            paths,
-            out_dir,
-            steps=start + chunk_steps,
-            resume=checkpoint if checkpoint.exists() else None,
-            manifest_items=items,
-            device=_device(),
-        )
-        elapsed = time.perf_counter() - began
-        ran = max(1, int(report["steps_ran"]))
-        sec_per_step = elapsed / ran
-        start = int(report["start_step"]) + ran
-        spent = float(ledger.get("spent_usd", 0.0)) + cost_usd(ran, sec_per_step)
-        ledger = record_chunk(ledger_path, stage=1, steps_done=start, sec_per_step=sec_per_step, spent_usd=spent)
-        reports.append(report)
-        rhythm = rhythm_report(root, items)
-        if rhythm["passed"]:
-            break
-        if not rhythm_items(items):
-            # 参照が無いあいだは、塊を重ねても合格にしない。
-            break
-    rhythm = rhythm_report(root, items)
-    if rhythm["passed"]:
-        from pipeline.production import mark_passed
-
-        mark_passed(ledger_path, 1)
-    summary = {
+    report = train_stage1(
+        paths,
+        out_dir,
+        steps=start + chunk_steps,
+        resume=checkpoint if checkpoint.exists() else None,
+        manifest_items=items,
+        device=_device(),
+        grids=grids,
+    )
+    wall = time.time() - began
+    ran = int(report["steps_ran"])
+    spent = float(ledger.get("spent_usd", 0.0)) + billed_usd(wall)
+    record_chunk(
+        ledger_path,
+        stage=1,
+        steps_done=start + ran,
+        sec_per_step=(wall / ran) if ran else 0.0,
+        spent_usd=spent,
+        wall_sec=wall,
+        billed=billed_usd(wall),
+    )
+    return {
         "stage": 1,
         "device": _device(),
-        "chunks": len(reports),
-        "steps_done": start,
+        "steps_ran": ran,
+        "steps_done": start + ran,
+        "gpu_wall_sec": wall,
+        "billed_usd": billed_usd(wall),
         "spent_usd": spent,
-        "rhythm": rhythm,
-        "passed": bool(rhythm["passed"]),
         "checkpoint": str(checkpoint),
+        "loss_last": report.get("loss_last"),
+    }
+
+
+def calibrate_stage1_once(root: Path) -> dict:
+    """参照素材の校正。変わらないので、一度だけ行う。"""
+    dest = root / "production" / "stage1-calibration.json"
+    if dest.exists():
+        return json.loads(dest.read_text(encoding="utf-8"))
+    _paths, items = commercial_stage_paths(root, 1)
+    report = rhythm_report(root, items)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_chunks: int = 20) -> dict:
+    """手元用。Modal では外側の CPU が塊と校正を分ける。"""
+    if not stage_allowed(1, True):
+        raise RuntimeError("段階 1 を始められない")
+    cache_stage1_grids(root)
+    calibration = calibrate_stage1_once(root)
+    reports = []
+    for _ in range(max_chunks):
+        ledger = load_ledger(root / "production" / "ledger.json")
+        if float(ledger.get("spent_usd", 0.0)) >= CAP_USD:
+            break
+        reports.append(train_stage1_chunk(root, chunk_steps=chunk_steps))
+        if stage1_passed(generated_audio=False, generated_ok=False):
+            break
+        if len(reports) >= max_chunks:
+            break
+    ledger = load_ledger(root / "production" / "ledger.json")
+    summary = {
+        "stage": 1,
+        "chunks": len(reports),
+        "chunk_reports": reports,
+        "spent_usd": ledger.get("spent_usd", 0.0),
+        "rhythm_calibration": calibration,
+        "passed": stage1_passed(generated_audio=False, generated_ok=False),
+        "pass_reason": "段階 1 の合格は、モデルが生成した音声のテンポと拍で決める。パターンモデルはまだ音声を出さない。",
     }
     (root / "production" / "stage1-report.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary

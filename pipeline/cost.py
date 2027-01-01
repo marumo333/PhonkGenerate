@@ -19,3 +19,10 @@ def would_exceed(steps: int, sec_per_step: float, cap: float = CAP_USD) -> bool:
 def allow_step(completed_steps: int, sec_per_step: float, cap: float = CAP_USD) -> bool:
     """次の 1 ステップを始めてよいか。始めた結果が上限を超えるなら始めない。"""
     return not would_exceed(completed_steps + 1, sec_per_step, cap)
+
+
+def billed_usd(wall_sec: float, rate: float = RATE_USD_PER_HOUR) -> float:
+    """GPU コンテナの起動から終了までの秒を、時間単価で費用にする。"""
+    if wall_sec < 0:
+        raise ValueError("壁時計の秒は 0 以上")
+    return wall_sec / 3600.0 * rate
