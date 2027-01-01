@@ -103,6 +103,16 @@ modal run pipeline/modal_app.py --action stage1-smoke
 
 通しの実行は、データを揃えてから段階 1〜5 とボコーダを順に回す。乾式は各段階 2 ステップで、データの用意、学習、評価、進行、85 ドル上限を確かめる。
 
+本番の GPU の学習は、1 コンテナがおよそ 45 分の区間を回し、モデルとコンパイル済みのグラフを区間のあいだ保持する。評価は区間のあいだに CPU で行う。`TORCHINDUCTOR_CACHE_DIR` と `TRITON_CACHE_DIR` は Volume の `production/compile-cache` に置く。音響の入力は、音素数を少数の固定長へ揃え、フレーム数は乾式 32、本番 689 にする。ボコーダの区間とメルは先に Volume へ書き、区間長は 4096、8192、16384 の順に伸ばす。バッチは 16、学習は一から。チェックポイントは 2000 ステップごと。
+
+GPU の比較は次で測る。
+
+```bash
+modal run --detach pipeline/modal_app.py --action bench-gpus
+```
+
+結果は Volume の `production/bench-gpus.json`。本番の GPU は、メモリに収まるもののうち、音響 50 万ステップとボコーダ 11 万ステップの合計が最も安いものを `production/gpu.json` に書く。測定前の既定は A100 40GB。
+
 ```bash
 modal run --detach pipeline/modal_app.py --action run-curriculum-dry
 modal run --detach pipeline/modal_app.py --action run-curriculum

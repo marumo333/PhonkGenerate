@@ -44,7 +44,8 @@ class Encoder(nn.Module):
         return x, dur_hat, pitch_hat
 
 
-def length_regulate(x: torch.Tensor, dur: torch.Tensor, max_frames: int) -> torch.Tensor:
+def length_regulate_loop(x: torch.Tensor, dur: torch.Tensor, max_frames: int) -> torch.Tensor:
+    """以前のバッチごとの実装。一致の試験にだけ残す。"""
     outs = []
     for batch in range(x.size(0)):
         y = torch.repeat_interleave(x[batch], dur[batch], dim=0)
@@ -52,6 +53,17 @@ def length_regulate(x: torch.Tensor, dur: torch.Tensor, max_frames: int) -> torc
             y = F.pad(y, (0, 0, 0, max_frames - y.size(0)))
         outs.append(y[:max_frames])
     return torch.stack(outs)
+
+
+def length_regulate(x: torch.Tensor, dur: torch.Tensor, max_frames: int) -> torch.Tensor:
+    """長さで伸ばす。バッチをまたいで一度に集め、CUDA graph の形を固定しやすくする。"""
+    ends = torch.cumsum(dur.clamp(min=0), dim=1)
+    positions = torch.arange(max_frames, device=x.device)
+    index = torch.searchsorted(ends.contiguous(), positions.unsqueeze(0).expand(x.size(0), -1).contiguous(), right=True)
+    index = index.clamp(max=x.size(1) - 1)
+    gathered = x.gather(1, index.unsqueeze(-1).expand(-1, -1, x.size(2)))
+    valid = positions.unsqueeze(0) < ends[:, -1:]
+    return gathered * valid.unsqueeze(-1).to(dtype=gathered.dtype)
 
 
 class RegressionAcoustic(nn.Module):

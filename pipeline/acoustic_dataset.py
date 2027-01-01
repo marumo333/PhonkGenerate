@@ -8,6 +8,16 @@ import torch
 from torch.utils.data import Dataset
 
 
+PHONEME_BUCKETS = (16, 32, 64, 96, 128, 192, 256, 384, 512)
+
+
+def bucket_phonemes(length: int) -> int:
+    for bucket in PHONEME_BUCKETS:
+        if length <= bucket:
+            return bucket
+    return PHONEME_BUCKETS[-1]
+
+
 class AcousticNpz(Dataset):
     def __init__(self, paths: list[Path], frames: int):
         if not paths:
@@ -40,17 +50,18 @@ class AcousticNpz(Dataset):
 
 def collate_acoustic(batch):
     max_ph = max(item[0].numel() for item in batch)
+    bucket = bucket_phonemes(max_ph)
     frames = batch[0][3].shape[0]
-    ph = torch.zeros(len(batch), max_ph, dtype=torch.long)
-    pitch = torch.zeros(len(batch), max_ph, dtype=torch.long)
-    dur = torch.ones(len(batch), max_ph, dtype=torch.long)
+    ph = torch.zeros(len(batch), bucket, dtype=torch.long)
+    pitch = torch.zeros(len(batch), bucket, dtype=torch.long)
+    dur = torch.zeros(len(batch), bucket, dtype=torch.long)
     mel = torch.stack([item[3] for item in batch])
     for index, (item_ph, item_pitch, item_dur, _mel) in enumerate(batch):
-        length = item_ph.numel()
-        ph[index, :length] = item_ph
-        pitch[index, :length] = item_pitch
+        length = min(item_ph.numel(), bucket)
+        ph[index, :length] = item_ph[:length]
+        pitch[index, :length] = item_pitch[:length]
         # 長さの合計がフレーム数に届くよう、最後の音を伸ばす。
-        scaled = item_dur.clone()
+        scaled = item_dur[:length].clone()
         total = int(scaled.sum())
         if total < frames:
             scaled[-1] += frames - total

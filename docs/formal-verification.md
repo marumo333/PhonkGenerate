@@ -7,6 +7,7 @@
 | 性質 | 置き場 |
 |---|---|
 | 段階は 1 から 5 の順にだけ進む | [formal/PhonkGenerate/Curriculum.lean](../formal/PhonkGenerate/Curriculum.lean) |
+| 音響の拡散は、下書きが終わってから始める | [formal/PhonkGenerate/AcousticPhase.lean](../formal/PhonkGenerate/AcousticPhase.lean) |
 | 非商用の項目は商用の学習と Volume に届かない。未確認の J-POP 候補は非商用 | [formal/PhonkGenerate/Rights.lean](../formal/PhonkGenerate/Rights.lean) |
 | 費用が 85 ドルを超える支出は始めない。上限は 2027-01-01 16:27 JST に確定 | [formal/PhonkGenerate/Cost.lean](../formal/PhonkGenerate/Cost.lean) |
 | 微調整は、つくよみちゃんのみの学習と評価と go のあと | [formal/PhonkGenerate/Gate.lean](../formal/PhonkGenerate/Gate.lean) |

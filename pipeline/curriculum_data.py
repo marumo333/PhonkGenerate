@@ -150,11 +150,16 @@ def prepare_curriculum(root: Path, *, dry_run: bool) -> dict:
     stage2 = prepare_stage2(root, dry_run=dry_run)
     singing = prepare_singing(root, dry_run=dry_run)
     stage5 = prepare_stage5(root)
+    from pipeline.dataset_audio import commercial_audio_paths, precompute_vocoder_cache
+
+    audio_paths = commercial_audio_paths(root)
+    cache = str(precompute_vocoder_cache(root, audio_paths)) if audio_paths else None
     report = {
         "stage1_items": len(stage1.get("items", [])),
         "stage2": stage2,
         "singing": singing,
         "stage5": stage5,
+        "vocoder_cache": cache,
         "dry_run": dry_run,
     }
     _write_json(root / "production" / "curriculum-data.json", report)

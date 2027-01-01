@@ -22,7 +22,7 @@ python3 scripts/check.py
 python3 -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'
 python3 scripts/check_pins.py
 python3 -c 'from pipeline.evaluate import require_pinned; require_pinned()'
-python3 -m unittest pipeline.tests.test_pipeline pipeline.tests.test_freesound pipeline.tests.test_production pipeline.tests.test_tempo_labels pipeline.tests.test_beat_align pipeline.tests.test_orchestrate pipeline.tests.test_production_loops pipeline.tests.test_curriculum_run pipeline.tests.test_billing_cap pipeline.tests.test_generated_eval pipeline.tests.test_eval_known pipeline.tests.test_render pipeline.tests.test_song_plan_schema
+python3 -m unittest pipeline.tests.test_pipeline pipeline.tests.test_freesound pipeline.tests.test_production pipeline.tests.test_tempo_labels pipeline.tests.test_beat_align pipeline.tests.test_orchestrate pipeline.tests.test_production_loops pipeline.tests.test_curriculum_run pipeline.tests.test_billing_cap pipeline.tests.test_cost_opt pipeline.tests.test_generated_eval pipeline.tests.test_eval_known pipeline.tests.test_render pipeline.tests.test_song_plan_schema
 python3 -m pytest pipeline/tests/test_song_plan_bdd.py -q
 if command -v lake >/dev/null; then
   (cd formal && lake build)

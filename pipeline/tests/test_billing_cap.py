@@ -52,7 +52,7 @@ class AllContainerBillTest(unittest.TestCase):
     def test_modal_functions_use_the_minimum_scaledown_window(self):
         text = (ROOT / "pipeline" / "modal_app.py").read_text(encoding="utf-8")
         blocks = re.findall(r"@app\.function\((.*?)\)\ndef ", text, flags=re.S)
-        self.assertGreaterEqual(len(blocks), 18)
+        self.assertGreaterEqual(len(blocks), 24)
         for block in blocks:
             self.assertIn("scaledown_window=SCALEDOWN_WINDOW_SEC", block)
 

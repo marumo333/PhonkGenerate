@@ -532,11 +532,13 @@ def train_curriculum_stage_a100(stage: int, dry_run: bool = False) -> dict:
     started = time.time()
     call_id = modal_call_id()
     if stage == 1:
-        report = train_stage1_chunk(Path("/data"), chunk_steps=2 if dry_run else 100, container_started=started)
+        report = train_stage1_chunk(Path("/data"), chunk_steps=2 if dry_run else 100, container_started=started, dry_run=dry_run)
     elif stage in {2, 5}:
-        report = train_pattern_stage(Path("/data"), stage, steps=2 if dry_run else 100, container_started=started)
+        report = train_pattern_stage(
+            Path("/data"), stage, steps=2 if dry_run else 100, container_started=started, dry_run=dry_run
+        )
     else:
-        report = train_acoustic_chunk(Path("/data"), steps=2 if dry_run else None, dry_run=dry_run, container_started=started)
+        report = train_acoustic_chunk(Path("/data"), steps=None, dry_run=dry_run, container_started=started)
     report.update(close_gpu_bill(Path("/data"), started=started, call_id=call_id, commit=commercial.commit))
     return report
 
@@ -614,7 +616,24 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
     bill("stage1_cpu_prepare", "cpu", CPU_RATE_2_16, stage1_cpu_prepare)
 
     def train_stage(stage: int, dry: bool):
-        return bill("train_curriculum_stage_a100", "gpu", GPU_RATE, train_curriculum_stage_a100, stage, dry)
+        from pipeline.cost import gpu_hour_rate
+        from pipeline.gpu_config import load_gpu_choice
+
+        commercial.reload()
+        gpu = load_gpu_choice(root)
+        rate = gpu_hour_rate(gpu)
+        t0 = time.time()
+        result = train_curriculum_stage_a100.with_options(gpu=gpu, volumes={"/data": commercial}).remote(stage, dry)
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="train_curriculum_stage_a100",
+            kind="gpu",
+            remote_wall_sec=time.time() - t0,
+            rate_usd_per_hour=rate,
+        )
+        commercial.commit()
+        return result
 
     def evaluate(stage: int, dry: bool):
         report = bill("evaluate_curriculum_stage", "cpu", CPU_RATE_2_16, evaluate_curriculum_stage, stage, dry)
@@ -624,7 +643,24 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
         return report
 
     def train_vocoder(dry: bool):
-        return bill("train_vocoder_chunk_a100", "gpu", GPU_RATE, train_vocoder_chunk_a100, dry)
+        from pipeline.cost import gpu_hour_rate
+        from pipeline.gpu_config import load_gpu_choice
+
+        commercial.reload()
+        gpu = load_gpu_choice(root)
+        rate = gpu_hour_rate(gpu)
+        t0 = time.time()
+        result = train_vocoder_chunk_a100.with_options(gpu=gpu, volumes={"/data": commercial}).remote(dry)
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="train_vocoder_chunk_a100",
+            kind="gpu",
+            remote_wall_sec=time.time() - t0,
+            rate_usd_per_hour=rate,
+        )
+        commercial.commit()
+        return result
 
     def evaluate_vocoder(dry: bool):
         report = bill("vocoder_cpu_evaluate", "cpu", CPU_RATE_2_8, vocoder_cpu_evaluate)
@@ -663,6 +699,64 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
     return result
 
 
+def _bench_gpu_body(gpu_name: str) -> dict:
+    from pipeline.bench_gpus import bench_one_gpu
+
+    commercial.reload()
+    report = bench_one_gpu(gpu_name, Path("/data"))
+    commercial.commit()
+    return report
+
+
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-40GB", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+def bench_gpu_a100_40() -> dict:
+    return _bench_gpu_body("A100-40GB")
+
+
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-80GB", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+def bench_gpu_a100_80() -> dict:
+    return _bench_gpu_body("A100-80GB")
+
+
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="H100", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+def bench_gpu_h100() -> dict:
+    return _bench_gpu_body("H100")
+
+
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="L40S", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+def bench_gpu_l40s() -> dict:
+    return _bench_gpu_body("L40S")
+
+
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A10", cpu=2.0, memory=16384, timeout=900, volumes={"/data": commercial})
+def bench_gpu_a10() -> dict:
+    return _bench_gpu_body("A10")
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=1.0,
+    memory=4096,
+    timeout=7200,
+    volumes={"/data": commercial},
+)
+def bench_gpus() -> dict:
+    from pipeline.bench_gpus import write_gpu_bench
+
+    rows = [
+        bench_gpu_a100_40.remote(),
+        bench_gpu_a100_80.remote(),
+        bench_gpu_h100.remote(),
+        bench_gpu_l40s.remote(),
+        bench_gpu_a10.remote(),
+    ]
+    commercial.reload()
+    report = write_gpu_bench(Path("/data"), rows)
+    commercial.commit()
+    return report
+
+
 @app.local_entrypoint()
 def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
@@ -690,6 +784,11 @@ def main(action: str = "stage1-smoke", steps: int = 20):
         print(orchestrate_vocoder.remote())
     elif action == "bench-a100":
         print(bench_a100.remote())
+    elif action == "bench-gpus":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(bench_gpus.remote())
     elif action == "run-curriculum-dry":
         from pipeline.production import run_preflight
 
@@ -702,5 +801,5 @@ def main(action: str = "stage1-smoke", steps: int = 20):
         print(orchestrate_curriculum.remote(False))
     else:
         raise SystemExit(
-            "action は run-curriculum-dry / run-curriculum / prepare-stage1 / bench-a100"
+            "action は run-curriculum-dry / run-curriculum / prepare-stage1 / bench-a100 / bench-gpus"
         )

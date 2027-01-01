@@ -12,6 +12,17 @@ from pipeline.mel import HOP, N_MELS, SAMPLE_RATE, wav_to_mel
 
 SEGMENT = 16384
 FRAMES = SEGMENT // HOP
+VOCODER_CHECKPOINT_EVERY = 2000
+# 110,000 ステップを三段に分ける。
+VOCODER_SEGMENT_SCHEDULE = ((0, 4096), (36_667, 8192), (73_334, 16384))
+
+
+def vocoder_segment_for_step(step: int) -> int:
+    chosen = VOCODER_SEGMENT_SCHEDULE[0][1]
+    for start, segment in VOCODER_SEGMENT_SCHEDULE:
+        if step >= start:
+            chosen = segment
+    return chosen
 
 
 class VocoderSegments(Dataset):
@@ -39,6 +50,63 @@ class VocoderSegments(Dataset):
         if mel.shape != (N_MELS, FRAMES):
             raise RuntimeError(f"メルの形が違う: {mel.shape}")
         return torch.from_numpy(mel), torch.from_numpy(wave).unsqueeze(0)
+
+
+def cache_dir_for(root: Path) -> Path:
+    return root / "production" / "vocoder-cache"
+
+
+def precompute_vocoder_cache(root: Path, paths: list[Path], *, windows_per_file: int = 4) -> Path:
+    """区間とメルを Volume に先に書く。学習中の復号を減らす。"""
+    dest = cache_dir_for(root)
+    dest.mkdir(parents=True, exist_ok=True)
+    marker = dest / "index.json"
+    if marker.exists():
+        return dest
+    import json
+
+    written = []
+    for file_index, path in enumerate(paths):
+        audio = decode_mono(path, SAMPLE_RATE)
+        if audio.size < SEGMENT:
+            audio = np.pad(audio, (0, SEGMENT - audio.size))
+        span = max(1, audio.size - SEGMENT + 1)
+        for window in range(windows_per_file):
+            start = 0 if span == 1 else int((window * span) / windows_per_file)
+            wave = audio[start : start + SEGMENT].astype(np.float32)
+            mel = wav_to_mel(wave).astype(np.float32)
+            name = f"{file_index:05d}-{window:02d}.npz"
+            np.savez(dest / name, wave=wave, mel=mel)
+            written.append(name)
+    marker.write_text(json.dumps({"items": written, "segment": SEGMENT}, indent=2) + "\n", encoding="utf-8")
+    return dest
+
+
+class VocoderCache(Dataset):
+    def __init__(self, cache_dir: Path, *, segment: int):
+        self.paths = sorted(Path(cache_dir).glob("*.npz"))
+        if not self.paths:
+            raise ValueError("ボコーダの事前計算が無い")
+        if segment > SEGMENT or SEGMENT % segment != 0:
+            raise ValueError("区間長は 16384 を割り切る")
+        self.segment = segment
+        self.frames = segment // HOP
+
+    def __len__(self) -> int:
+        return max(len(self.paths), 64)
+
+    def __getitem__(self, index: int):
+        payload = np.load(self.paths[index % len(self.paths)])
+        wave = payload["wave"]
+        mel = payload["mel"]
+        max_start = max(0, wave.shape[0] - self.segment)
+        start = 0 if max_start == 0 else int(np.random.randint(0, max_start + 1))
+        wave = wave[start : start + self.segment]
+        mel_start = start // HOP
+        mel = mel[:, mel_start : mel_start + self.frames]
+        if mel.shape[1] < self.frames:
+            mel = np.pad(mel, ((0, 0), (0, self.frames - mel.shape[1])))
+        return torch.from_numpy(mel[:, : self.frames]), torch.from_numpy(wave).unsqueeze(0)
 
 
 def commercial_audio_paths(root: Path) -> list[Path]:

@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from pipeline.cost import STOP_USD, billed_usd, cost_usd
+from pipeline.cost import STOP_USD, billed_usd
 from pipeline.curriculum import stage_allowed
 from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
 from pipeline.evaluate import beat_f_measure, detect_tempo_beats
@@ -134,8 +134,16 @@ def cache_stage1_grids(root: Path) -> Path:
     return dest
 
 
-def train_stage1_chunk(root: Path, *, chunk_steps: int = CHUNK_STEPS, container_started: float | None = None) -> dict:
+def train_stage1_chunk(
+    root: Path,
+    *,
+    chunk_steps: int = CHUNK_STEPS,
+    container_started: float | None = None,
+    dry_run: bool = False,
+) -> dict:
     """A100 の内側。格子とチェックポイントを読み、GPU の学習だけを行う。"""
+    from pipeline.production import STRETCH_MINUTES
+
     began = time.time() if container_started is None else container_started
     ledger_path = root / "production" / "ledger.json"
     ledger = load_ledger(ledger_path)
@@ -147,17 +155,23 @@ def train_stage1_chunk(root: Path, *, chunk_steps: int = CHUNK_STEPS, container_
     out_dir = root / "production" / "stage1"
     checkpoint = out_dir / "stage1.pt"
     start = resume_step(ledger, 1)
-    report = train_stage1(
-        paths,
-        out_dir,
-        steps=start + chunk_steps,
-        resume=checkpoint if checkpoint.exists() else None,
-        manifest_items=items,
-        device=_device(),
-        grids=grids,
-    )
+    deadline = began + (3600.0 if dry_run else STRETCH_MINUTES * 60.0)
+    ran = 0
+    report = {"steps_ran": 0, "loss_last": None}
+    while True:
+        report = train_stage1(
+            paths,
+            out_dir,
+            steps=start + ran + chunk_steps,
+            resume=checkpoint if checkpoint.exists() else None,
+            manifest_items=items,
+            device=_device(),
+            grids=grids,
+        )
+        ran += int(report["steps_ran"])
+        if dry_run or int(report["steps_ran"]) == 0 or time.time() >= deadline:
+            break
     wall = time.time() - began
-    ran = int(report["steps_ran"])
     spent = float(ledger.get("spent_usd", 0.0)) + billed_usd(wall)
     record_chunk(
         ledger_path,
@@ -241,17 +255,31 @@ def _vocoder_paths(root: Path) -> list[Path]:
     return paths
 
 
-def train_vocoder_production(root: Path, *, steps: int | None = None, container_started: float | None = None) -> dict:
+def train_vocoder_production(
+    root: Path,
+    *,
+    steps: int | None = None,
+    container_started: float | None = None,
+    dry_run: bool = False,
+) -> dict:
     from torch.utils.data import DataLoader
 
     from pipeline.accel import autocast_bf16, enable_cuda_math, make_adamw
-    from pipeline.dataset_audio import VocoderSegments
+    from pipeline.compile_cache import enable_compile_cache
+    from pipeline.dataset_audio import (
+        VOCODER_CHECKPOINT_EVERY,
+        VocoderCache,
+        precompute_vocoder_cache,
+        vocoder_segment_for_step,
+    )
     from pipeline.mel import torch_logmel
-    from pipeline.production import chunk_steps_for_minutes
+    from pipeline.production import STRETCH_MINUTES
     from pipeline.vocoder import feature_matching_loss
 
     began = time.time() if container_started is None else container_started
+    enable_compile_cache(root)
     paths = _vocoder_paths(root)
+    cache = precompute_vocoder_cache(root, paths)
     ledger_path = root / "production" / "ledger.json"
     ledger = load_ledger(ledger_path)
     device = _device()
@@ -273,33 +301,51 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
         start = int(payload["step"])
     if start >= VOCODER_MAX_STEPS:
         return {"steps_done": start, "stopped": "max-steps"}
-    if steps is None:
-        steps = chunk_steps_for_minutes(VOCODER_SEC_PER_STEP)
-    steps = min(steps, VOCODER_MAX_STEPS - start)
     spent_before = float(ledger.get("spent_usd", 0.0))
-    projected = spent_before + cost_usd(steps, VOCODER_SEC_PER_STEP)
-    if spent_before >= STOP_USD or projected > STOP_USD:
-        raise RuntimeError("80 ドルの投影停止を超えるので、ボコーダの塊を始めない")
+    if spent_before >= STOP_USD:
+        raise RuntimeError("80 ドルの投影停止を超えるので、ボコーダの区間を始めない")
+    deadline = began + (3600.0 if dry_run else STRETCH_MINUTES * 60.0)
+    step_limit = 2 if dry_run else (steps if steps is not None else VOCODER_MAX_STEPS - start)
+    step_limit = min(step_limit, VOCODER_MAX_STEPS - start)
     raw_generator = generator
     raw_discriminator = discriminator
-    if device == "cuda":
-        generator = torch.compile(generator, mode="reduce-overhead")
-        discriminator = torch.compile(discriminator, mode="reduce-overhead")
-    loader = DataLoader(
-        VocoderSegments(paths),
-        batch_size=16,
-        shuffle=True,
-        num_workers=2,
-        pin_memory=device == "cuda",
-        drop_last=True,
-    )
-    generator.train()
-    discriminator.train()
+    compiled_segment = None
+    loader = None
+    iterator = None
+    generator_run = generator
+    discriminator_run = discriminator
     last = None
     ran = 0
-    iterator = iter(loader)
     bf16 = device == "cuda"
-    while ran < steps:
+    phase_seconds: dict[str, list[float]] = {}
+    current_segment = vocoder_segment_for_step(start)
+
+    def rebuild(segment: int):
+        nonlocal loader, iterator, generator_run, discriminator_run, compiled_segment
+        loader = DataLoader(
+            VocoderCache(cache, segment=segment),
+            batch_size=16,
+            shuffle=True,
+            num_workers=2,
+            pin_memory=device == "cuda",
+            drop_last=True,
+        )
+        iterator = iter(loader)
+        generator_run = raw_generator
+        discriminator_run = raw_discriminator
+        if device == "cuda" and not dry_run:
+            generator_run = torch.compile(raw_generator, mode="reduce-overhead")
+            discriminator_run = torch.compile(raw_discriminator, mode="reduce-overhead")
+        generator_run.train()
+        discriminator_run.train()
+        compiled_segment = segment
+
+    rebuild(current_segment)
+    while ran < step_limit and time.time() < deadline:
+        segment = vocoder_segment_for_step(start + ran)
+        if segment != compiled_segment:
+            rebuild(segment)
+        step_began = time.time()
         try:
             mel, wave = next(iterator)
         except StopIteration:
@@ -308,18 +354,18 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
         mel = mel.to(device, non_blocking=bf16)
         wave = wave.to(device, non_blocking=bf16)
         with autocast_bf16(bf16):
-            fake = generator(mel)[..., : wave.size(-1)]
+            fake = generator_run(mel)[..., : wave.size(-1)]
         fake = fake.float()
         wave = wave.float()
         opt_d.zero_grad(set_to_none=True)
-        real_scores, _real_features = discriminator(wave, return_features=True)
-        fake_scores, _fake_features = discriminator(fake.detach(), return_features=True)
+        real_scores, _real_features = discriminator_run(wave, return_features=True)
+        fake_scores, _fake_features = discriminator_run(fake.detach(), return_features=True)
         loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(torch.mean(score**2) for score in fake_scores)
         loss_d.backward()
         opt_d.step()
         opt_g.zero_grad(set_to_none=True)
-        fake_scores, fake_features = discriminator(fake, return_features=True)
-        _real_scores, real_features = discriminator(wave, return_features=True)
+        fake_scores, fake_features = discriminator_run(fake, return_features=True)
+        _real_scores, real_features = discriminator_run(wave, return_features=True)
         mel_loss = F.l1_loss(torch_logmel(fake), torch_logmel(wave))
         loss_g = (
             sum(torch.mean((score - 1) ** 2) for score in fake_scores)
@@ -330,7 +376,8 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
         opt_g.step()
         last = loss_g.detach()
         ran += 1
-        if ran % 500 == 0:
+        phase_seconds.setdefault(str(segment), []).append(time.time() - step_began)
+        if ran % VOCODER_CHECKPOINT_EVERY == 0:
             out_dir.mkdir(parents=True, exist_ok=True)
             torch.save(
                 {
@@ -356,16 +403,23 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
     wall = time.time() - began
     billed = billed_usd(wall)
     spent = spent_before + billed
+    phase_rates = {
+        key: (sum(values) / len(values) if values else None) for key, values in phase_seconds.items()
+    }
     ledger = load_ledger(ledger_path)
     ledger["spent_usd"] = spent
     ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) + billed
+    previous_phases = dict((ledger.get("vocoder") or {}).get("phase_sec_per_step") or {})
+    previous_phases.update(phase_rates)
     ledger["vocoder"] = {
         "steps_done": start + ran,
-        "sec_per_step": VOCODER_SEC_PER_STEP,
+        "sec_per_step": wall / max(1, ran),
         "gpu_wall_sec": wall,
         "billed_usd": billed,
         "from_scratch": True,
         "batch": 16,
+        "segment": vocoder_segment_for_step(start + ran),
+        "phase_sec_per_step": previous_phases,
     }
     ledger.setdefault("chunks", []).append(
         {"stage": "vocoder", "steps_done": start + ran, "gpu_wall_sec": wall, "billed_usd": billed, "spent_usd": spent}
@@ -381,9 +435,11 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
         "billed_usd": billed,
         "spent_usd": spent,
         "batch": 16,
-        "segment": 16384,
+        "segment": vocoder_segment_for_step(max(0, start + ran - 1)),
+        "phase_sec_per_step": phase_rates,
         "max_steps": VOCODER_MAX_STEPS,
         "from_scratch": True,
         "items": len(paths),
         "compile": "reduce-overhead" if device == "cuda" else None,
+        "stretch": True,
     }
