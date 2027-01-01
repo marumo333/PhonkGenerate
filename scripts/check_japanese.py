@@ -33,6 +33,7 @@ ALLOWLIST = (
     "Creative Commons Attribution",
     "DJ RIO FUNK",
 )
+PREFIX = re.compile(r"(feat|fix|docs|test|refactor|ci|chore): ")
 WORD_RUN = re.compile(r"[A-Za-z]+(?:\s+[A-Za-z]+){2,}")
 
 
@@ -90,12 +91,16 @@ def files(suffix: str) -> list[Path]:
     return sorted(found)
 
 
-def unpushed_messages(base: str = "") -> list[str]:
-    """CI は CHECK_BASE に push 前の sha を渡す。全部ゼロは新しいブランチの印。"""
+def commit_messages(base: str = "") -> tuple[list[str], bool]:
+    """これから push するコミットの本文と、未 push かどうか。
+
+    CI は CHECK_BASE に push 前の sha を渡す。全部ゼロは新しいブランチの印。
+    未 push が無ければ、直近の 1 件を散文の検査だけに使う。
+    """
     commands = [["git", "log", "--format=%B%x00", "origin/main..HEAD"]]
     if base and set(base) != {"0"}:
         commands.insert(0, ["git", "log", "--format=%B%x00", f"{base}..HEAD"])
-    commands.append(["git", "log", "-1", "--format=%B"])
+    commands.append(["git", "log", "-1", "--format=%B%x00"])
     for command in commands:
         try:
             output = subprocess.check_output(command, cwd=ROOT, text=True, stderr=subprocess.DEVNULL)
@@ -103,8 +108,12 @@ def unpushed_messages(base: str = "") -> list[str]:
             continue
         messages = [part.strip() for part in output.split("\x00") if part.strip()]
         if messages:
-            return messages
-    return []
+            return messages, command is not commands[-1]
+    return [], False
+
+
+def missing_prefix(messages: list[str]) -> list[str]:
+    return [message.splitlines()[0] for message in messages if not PREFIX.match(message)]
 
 
 def main() -> None:
@@ -115,14 +124,17 @@ def main() -> None:
     for path in files(".py"):
         for line_no, line in python_hits(path.read_text(encoding="utf-8")):
             bad.append(f"{path.relative_to(ROOT)}:{line_no}: {line}")
-    for message in unpushed_messages(os.environ.get("CHECK_BASE", "")):
-        for line_no, line in prose_hits(message):
+    messages, unpushed = commit_messages(os.environ.get("CHECK_BASE", ""))
+    if unpushed:
+        bad += [f"コミット: 1 行目に feat: や fix: などの接頭辞が無い: {line}" for line in missing_prefix(messages)]
+    for message in messages:
+        for line_no, line in prose_hits(PREFIX.sub("", message, count=1)):
             # 末尾の署名行は、道具が決めた形のまま残す。
             if line.startswith(("Co-Authored-By:", "Claude-Session:")):
                 continue
             bad.append(f"コミット:{line_no}: {line}")
     if bad:
-        print("失敗  英語の散文がある:\n  " + "\n  ".join(bad), file=sys.stderr)
+        print("失敗  文書かコミットメッセージの書き方:\n  " + "\n  ".join(bad), file=sys.stderr)
         raise SystemExit(1)
     print("日本語の文書、コメント、コミットメッセージは問題なし")
 

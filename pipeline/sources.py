@@ -86,7 +86,7 @@ PDMX_ARCHIVE = {
     "id": "pdmx-openmusic-tar",
     "url": "https://huggingface.co/datasets/openmusic/pdmx/resolve/main/PDMX.tar.gz",
     "page": "https://huggingface.co/datasets/openmusic/pdmx",
-    "license": "public-domain",
+    "license": "CC-BY-4.0",
     "sha256": "19b2b4761c52b4c6059d7e3a3d25067196765c3b28c16e644c75ec8f0cb6a175",
     "note": "Hugging Face のミラー。README の SHA256。Zenodo 最新は取得時に 403 だった、と調査文書にある。",
 }

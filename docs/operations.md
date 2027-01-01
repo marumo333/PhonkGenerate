@@ -4,6 +4,7 @@
 
 - `main` に push するのは、書き手 1 人（単一の merge-queue エージェント）だけ。
 - 変更は小さな単位で入れる。
+- コミットメッセージの 1 行目は、`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`ci:`、`chore:` のどれかで始める。本文は日本語で書く。`scripts/check_japanese.py` が、これから push するコミットを検査する。
 - force push は禁止。ブランチ削除と force push の拒否は、リポジトリ設定の ruleset が行う。
 - `main` の検査が落ちたら、すぐに直すか revert する。
 - 検査は `./scripts/check.sh`。GitHub Actions は `main` への push と手動実行で同じ検査を走らせる。`docs/*.md` と、これから push するコミットメッセージに、英語の散文が無いかも見る。
@@ -30,7 +31,7 @@
   `uv pip compile requirements.txt --generate-hashes --no-deps --python-version 3.13 --universal -o requirements.lock`
 - CI は `scripts/pip_audit.sh`（pip-audit）と CodeQL（Python）も走らせる。
 - pip-audit で受け入れている指摘は、`transformers` 4.57.6 の 7 件だけである。修正版は 5 系で、曲プラン LLM のトークナイザと読み込みを Modal で確かめ直す必要がある。ここで読むモデルは名指しの公開元のものに限り、`Trainer`、`trust_remote_code`、`custom_generate`、`transformers serve` は使わない。5 系への移行は、曲プラン LLM の予行演習とまとめて行う。
-- Modal の像も同じ `requirements.txt` を入れる。torch は 2.16.0。
+- Modal の像は、torch 2.16.0 を入れたあと、同じ `requirements.lock` を `--require-hashes --no-deps` で入れる。
 - 手元では次で入れる。
 
 ```bash

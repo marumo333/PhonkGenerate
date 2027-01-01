@@ -155,6 +155,14 @@ class PdmxRhythmTest(unittest.TestCase):
         self.assertEqual([row["mid"] for row in split["commercial"]], ["./mid/ok.mid"])
         self.assertEqual(len(split["noncommercial"]), 4)
 
+    def test_either_conflict_column_excludes_the_song(self):
+        from pipeline.pdmx import split_rows
+
+        table = "mid,license_url,subset:no_license_conflict,subset:deduplicated\n" + "".join(
+            f"./mid/{name}.mid,{self.PD},{clean},True\n" for name, clean in (("ok", "True"), ("conflict", "False"))
+        )
+        self.assertEqual([row["mid"] for row in split_rows(io.StringIO(table))["commercial"]], ["./mid/ok.mid"])
+
     def test_missing_column_stops(self):
         from pipeline.pdmx import split_rows
 
