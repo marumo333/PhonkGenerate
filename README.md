@@ -11,6 +11,7 @@
 | [docs/empirical-research.md](docs/empirical-research.md) | 案を測って残す研究ログ |
 | [docs/architecture.md](docs/architecture.md) | 決まっている構成と未決定事項 |
 | [docs/research/datasets.md](docs/research/datasets.md) | 日本語歌声と Phonk 学習データの調査 |
+| [docs/operations.md](docs/operations.md) | `main` への入れ方と検査 |
 
 エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
 
@@ -61,6 +62,21 @@ cd PhonkGenerate && deno task phonk render songs/midnight-run.json out/midnight-
 ```
 
 自分の声や音声モデルの声を使うには、16bit の WAV を `out/voices/tomaranai.wav` のように、声の名前で置きます。
+
+## 検査
+
+Deno 2、numpy、scipy が必要です。smallBANG の取得も必要です。
+
+```bash
+git submodule update --init --recursive
+./scripts/check.sh
+```
+
+push の前にも同じ検査を走らせる場合だけ、次を実行します。
+
+```bash
+./scripts/install-hooks.sh
+```
 
 ## 声のベンチマーク
 

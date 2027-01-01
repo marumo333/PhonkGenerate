@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# 手元と CI で同じ検査を走らせる。
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+if [[ ! -f vendor/smallbang/packages/smallbang/src/index.ts ]]; then
+  echo "vendor/smallbang がありません。git submodule update --init --recursive を実行してください。" >&2
+  exit 1
+fi
+
+if ! command -v deno >/dev/null; then
+  echo "deno がありません。" >&2
+  exit 1
+fi
+
+deno fmt --check src tests songs deno.json
+deno lint
+deno check src/cli.ts src/audio.ts src/check.ts src/compile.ts src/schema.ts src/voice.ts tests/phonk_test.ts
+deno test --allow-read tests
+python3 scripts/check.py
