@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from pipeline.cost import CAP_USD
+from pipeline.cost import STOP_USD
 from pipeline.evaluate import beat_f_measure, detect_pitch, detect_tempo_beats
 from pipeline.loops import decode_mono, write_wav
 from pipeline.production import load_ledger
@@ -61,8 +61,8 @@ def pitch_hit_rate(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50
 def evaluate_stage(root: Path, stage: int, *, dry_run: bool) -> dict:
     ledger = load_ledger(root / "production" / "ledger.json")
     spent = float(ledger.get("spent_usd", 0.0))
-    if spent >= CAP_USD:
-        return {"stage": stage, "decision": "stop", "reason": "85 ドル上限", "spent_usd": spent}
+    if spent >= STOP_USD:
+        return {"stage": stage, "decision": "stop", "reason": "80 ドルの投影停止", "spent_usd": spent}
     out = root / "production" / "eval" / f"stage{stage}"
     out.mkdir(parents=True, exist_ok=True)
     if stage in {1, 2, 5}:

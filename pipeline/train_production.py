@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from pipeline.cost import CAP_USD, billed_usd, cost_usd
+from pipeline.cost import STOP_USD, billed_usd, cost_usd
 from pipeline.curriculum import stage_allowed
 from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
 from pipeline.evaluate import beat_f_measure, detect_tempo_beats
@@ -202,7 +202,7 @@ def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_c
     reports = []
     for _ in range(max_chunks):
         ledger = load_ledger(root / "production" / "ledger.json")
-        if float(ledger.get("spent_usd", 0.0)) >= CAP_USD:
+        if float(ledger.get("spent_usd", 0.0)) >= STOP_USD:
             break
         reports.append(train_stage1_chunk(root, chunk_steps=chunk_steps))
         if stage1_passed(generated_audio=False, generated_ok=False):
@@ -278,8 +278,8 @@ def train_vocoder_production(root: Path, *, steps: int | None = None, container_
     steps = min(steps, VOCODER_MAX_STEPS - start)
     spent_before = float(ledger.get("spent_usd", 0.0))
     projected = spent_before + cost_usd(steps, VOCODER_SEC_PER_STEP)
-    if spent_before >= CAP_USD or projected > CAP_USD:
-        raise RuntimeError("85 ドル上限を超えるので、ボコーダの塊を始めない")
+    if spent_before >= STOP_USD or projected > STOP_USD:
+        raise RuntimeError("80 ドルの投影停止を超えるので、ボコーダの塊を始めない")
     raw_generator = generator
     raw_discriminator = discriminator
     if device == "cuda":

@@ -15,7 +15,7 @@ from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
 from pipeline.loops import onset_grid, decode_mono
 from pipeline.production import (
     ACOUSTIC_SEC_PER_STEP,
-    CAP_USD,
+    STOP_USD,
     VOCODER_SEC_PER_STEP,
     chunk_steps_for_minutes,
     load_ledger,
@@ -79,8 +79,8 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
     ledger_path = root / "production" / "ledger.json"
     ledger = load_ledger(ledger_path)
     spent_before = float(ledger.get("spent_usd", 0.0))
-    if spent_before >= CAP_USD or spent_before + (steps * ACOUSTIC_SEC_PER_STEP / 3600.0 * 2.411) > CAP_USD:
-        raise RuntimeError("85 ドル上限を超えるので、音響の塊を始めない")
+    if spent_before >= STOP_USD or spent_before + (steps * ACOUSTIC_SEC_PER_STEP / 3600.0 * 2.411) > STOP_USD:
+        raise RuntimeError("80 ドルの投影停止を超えるので、音響の塊を始めない")
     model = ShallowDiffusionAcoustic().to(device)
     optimizer = make_adamw(model.parameters(), lr=1e-4, fused=device == "cuda")
     checkpoint = root / "production" / "acoustic" / "acoustic.pt"

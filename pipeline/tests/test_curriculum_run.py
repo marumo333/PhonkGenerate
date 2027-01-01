@@ -65,4 +65,4 @@ class CurriculumFlowTest(unittest.TestCase):
         self.assertTrue(report["dry_run"])
 
     def test_cap_stops_the_curriculum(self):
-        self.assertEqual(next_action(stage=2, decision="continue", spent_usd=85.0), "stop")
+        self.assertEqual(next_action(stage=2, decision="continue", spent_usd=80.0), "stop")

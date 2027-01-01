@@ -64,7 +64,7 @@ class OuterLoopTest(unittest.TestCase):
 
     def test_cap_stops_before_another_chunk(self):
         decision = decide_after_chunk(
-            spent_usd=85.0,
+            spent_usd=80.0,
             generated_audio=False,
             generated_ok=False,
             chunks_done=1,

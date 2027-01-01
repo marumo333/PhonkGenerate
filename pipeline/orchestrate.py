@@ -6,13 +6,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pipeline.cost import CAP_USD
+from pipeline.cost import STOP_USD
 from pipeline.production import load_ledger
 from pipeline.train_production import stage1_passed
 
 
 def decide_after_chunk(*, spent_usd: float, generated_audio: bool, generated_ok: bool, chunks_done: int, max_chunks: int) -> str:
-    if spent_usd >= CAP_USD:
+    if spent_usd >= STOP_USD:
         return "stop"
     if stage1_passed(generated_audio=generated_audio, generated_ok=generated_ok):
         return "pass"

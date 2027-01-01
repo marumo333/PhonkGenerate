@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pipeline.cost import CAP_USD, RATE_USD_PER_HOUR, cost_usd
+from pipeline.cost import CAP_USD, RATE_USD_PER_HOUR, STOP_USD, cost_usd
 from pipeline.curriculum import stage_allowed
 
 CHUNK_STEPS = 100

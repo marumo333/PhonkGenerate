@@ -11,9 +11,12 @@ Freesound を取る prepare-stage1 は、Modal Secret `freesound` を読む。
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import modal
+
+from pipeline.billing import SCALEDOWN_WINDOW_SEC
 
 app = modal.App("phonkgenerate-train")
 image = (
@@ -38,6 +41,7 @@ freesound_secret = modal.Secret.from_name("freesound")
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=7200,
@@ -64,6 +68,7 @@ def prepare_stage1() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=1800,
@@ -79,6 +84,7 @@ def stage1_smoke() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=1800,
@@ -109,6 +115,7 @@ def stage1_train(steps: int = 20) -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
     cpu=2.0,
     memory=16384,
@@ -133,6 +140,7 @@ def train_stage1_chunk_a100() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=7200,
@@ -149,6 +157,7 @@ def stage1_cpu_prepare() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=7200,
@@ -165,6 +174,7 @@ def stage1_cpu_calibrate() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=8192,
     timeout=1800,
@@ -180,6 +190,7 @@ def stage1_cpu_evaluate() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=1.0,
     memory=4096,
     timeout=86400,
@@ -189,26 +200,69 @@ def orchestrate_stage1(max_chunks: int = 20) -> dict:
     """外側。CPU で校正し、A100 の塊を起動する。校正は最初の塊と重ねてよい。"""
     import time
 
-    from pipeline.orchestrate import decide_after_chunk
-    from pipeline.production import load_ledger
+    from datetime import datetime, timezone
 
-    grids = stage1_cpu_prepare.remote()
+    from pipeline.billing import (
+        CPU_RATE_2_8,
+        CPU_RATE_2_16,
+        GPU_RATE,
+        record_remote_container,
+        refresh_conservative_budget,
+        write_run_summary,
+    )
+    from pipeline.orchestrate import decide_after_chunk
+
+    started = datetime.now(timezone.utc)
+    root = Path("/data")
+
+    def bill(name: str, kind: str, rate: float, fn, *args):
+        t0 = time.time()
+        result = fn.remote(*args)
+        commercial.reload()
+        record_remote_container(root, name=name, kind=kind, remote_wall_sec=time.time() - t0, rate_usd_per_hour=rate)
+        commercial.commit()
+        return result
+
+    grids = bill("stage1_cpu_prepare", "cpu", CPU_RATE_2_16, stage1_cpu_prepare)
+    calibration_started = time.time()
     calibration_call = stage1_cpu_calibrate.spawn()
     chunks = []
     decision = "continue"
     calibration = None
     for index in range(max_chunks):
-        chunk = train_stage1_chunk_a100.remote()
+        budget = refresh_conservative_budget(root, started=started, dry_run=False)
+        if not budget["allow"]:
+            decision = "stop"
+            break
+        chunk = bill("train_stage1_chunk_a100", "gpu", GPU_RATE, train_stage1_chunk_a100)
         chunks.append(chunk)
         # 生成音声の評価は、次の判断の前に CPU で行う。参照校正は最初の塊と重ねる。
+        evaluation_started = time.time()
         evaluation = stage1_cpu_evaluate.spawn()
         if calibration is None:
             calibration = calibration_call.get()
-        commercial.reload()
-        ledger = load_ledger(Path("/data/production/ledger.json"))
+            commercial.reload()
+            record_remote_container(
+                root,
+                name="stage1_cpu_calibrate",
+                kind="cpu",
+                remote_wall_sec=time.time() - calibration_started,
+                rate_usd_per_hour=CPU_RATE_2_16,
+            )
+            commercial.commit()
         generated = evaluation.get()
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="stage1_cpu_evaluate",
+            kind="cpu",
+            remote_wall_sec=time.time() - evaluation_started,
+            rate_usd_per_hour=CPU_RATE_2_8,
+        )
+        commercial.commit()
+        budget = refresh_conservative_budget(root, started=started, dry_run=False)
         decision = decide_after_chunk(
-            spent_usd=float(ledger.get("spent_usd", 0.0)),
+            spent_usd=float(budget["spent_usd"]),
             generated_audio=bool(generated.get("generated_audio")),
             generated_ok=bool(generated.get("generated_ok")),
             chunks_done=index + 1,
@@ -218,17 +272,32 @@ def orchestrate_stage1(max_chunks: int = 20) -> dict:
             break
     if calibration is None:
         calibration = calibration_call.get()
-    return {
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="stage1_cpu_calibrate",
+            kind="cpu",
+            remote_wall_sec=time.time() - calibration_started,
+            rate_usd_per_hour=CPU_RATE_2_16,
+        )
+        commercial.commit()
+    summary = {
         "decision": decision,
         "chunks": chunks,
         "grids": grids,
         "calibration": calibration,
         "passed": decision == "pass",
+        "status": "finished",
     }
+    commercial.reload()
+    write_run_summary(root, summary)
+    commercial.commit()
+    return summary
 
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
     cpu=2.0,
     memory=16384,
@@ -248,6 +317,7 @@ def train_acoustic_a100() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
     cpu=2.0,
     memory=16384,
@@ -271,6 +341,7 @@ def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=8192,
     timeout=1800,
@@ -280,17 +351,19 @@ def vocoder_cpu_evaluate() -> dict:
     """ボコーダの塊のあと。歌唱の合格線は、まだ生成歌声が無いので見ない。"""
     from pipeline.production import VOCODER_MAX_STEPS, load_ledger
 
+    from pipeline.cost import STOP_USD
+
     commercial.reload()
     ledger = load_ledger(Path("/data/production/ledger.json"))
     steps = int(ledger.get("vocoder", {}).get("steps_done", 0))
     spent = float(ledger.get("spent_usd", 0.0))
-    if spent >= 85.0:
+    if spent >= STOP_USD:
         decision = "stop"
     elif steps >= VOCODER_MAX_STEPS:
         decision = "stop"
     else:
         decision = "continue"
-    return {
+    report = {
         "decision": decision,
         "steps_done": steps,
         "spent_usd": spent,
@@ -298,30 +371,75 @@ def vocoder_cpu_evaluate() -> dict:
         "cer": "whisper-large-v3-turbo は、乾いた歌声が出てから使う",
         "rhythm": "ボコーダ単体では段階の合格にしない",
     }
+    commercial.commit()
+    return report
 
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=1.0,
     memory=4096,
     timeout=86400,
     volumes={"/data": commercial},
 )
 def orchestrate_vocoder() -> dict:
+    from datetime import datetime, timezone
+
+    from pipeline.billing import (
+        CPU_RATE_2_8,
+        GPU_RATE,
+        record_remote_container,
+        refresh_conservative_budget,
+        write_run_summary,
+    )
+
+    started = datetime.now(timezone.utc)
+    root = Path("/data")
     chunks = []
     decision = "continue"
+    evaluation = {}
     while decision == "continue":
+        budget = refresh_conservative_budget(root, started=started, dry_run=False)
+        if not budget["allow"]:
+            decision = "stop"
+            break
+        t0 = time.time()
         chunk = train_vocoder_chunk_a100.remote()
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="train_vocoder_chunk_a100",
+            kind="gpu",
+            remote_wall_sec=time.time() - t0,
+            rate_usd_per_hour=GPU_RATE,
+        )
+        commercial.commit()
         chunks.append(chunk)
+        t1 = time.time()
         evaluation = vocoder_cpu_evaluate.remote()
+        commercial.reload()
+        record_remote_container(
+            root,
+            name="vocoder_cpu_evaluate",
+            kind="cpu",
+            remote_wall_sec=time.time() - t1,
+            rate_usd_per_hour=CPU_RATE_2_8,
+        )
+        commercial.commit()
         decision = evaluation["decision"]
         if chunk.get("stopped") == "max-steps":
             decision = "stop"
-    return {"decision": decision, "chunks": chunks, "evaluation": evaluation}
+    summary = {"decision": decision, "chunks": chunks, "evaluation": evaluation, "status": "finished"}
+    commercial.reload()
+    write_run_summary(root, summary)
+    commercial.commit()
+    return summary
 
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=7200,
@@ -359,6 +477,7 @@ def prepare_acoustic_data() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
     cpu=2.0,
     memory=16384,
@@ -378,6 +497,7 @@ def bench_a100() -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=14400,
@@ -395,6 +515,7 @@ def prepare_curriculum_data(dry_run: bool = False) -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
     cpu=2.0,
     memory=16384,
@@ -422,6 +543,7 @@ def train_curriculum_stage_a100(stage: int, dry_run: bool = False) -> dict:
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=2.0,
     memory=16384,
     timeout=3600,
@@ -431,11 +553,14 @@ def evaluate_curriculum_stage(stage: int, dry_run: bool = False) -> dict:
     from pipeline.stage_eval import evaluate_stage
 
     commercial.reload()
-    return evaluate_stage(Path("/data"), stage, dry_run=dry_run)
+    report = evaluate_stage(Path("/data"), stage, dry_run=dry_run)
+    commercial.commit()
+    return report
 
 
 @app.function(
     image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=1.0,
     memory=4096,
     timeout=86400,
@@ -445,28 +570,72 @@ def evaluate_curriculum_stage(stage: int, dry_run: bool = False) -> dict:
 def orchestrate_curriculum(dry_run: bool = False) -> dict:
     from datetime import datetime, timezone
 
-    from pipeline.billing import reconcile_modal_billing
+    from pipeline.billing import (
+        CPU_RATE_1_4,
+        CPU_RATE_2_8,
+        CPU_RATE_2_16,
+        GPU_RATE,
+        reconcile_modal_billing,
+        record_remote_container,
+        refresh_conservative_budget,
+        write_run_summary,
+    )
     from pipeline.curriculum_run import run_curriculum
-    from pipeline.train_production import cache_stage1_grids
 
     started = datetime.now(timezone.utc)
-    prepared = prepare_curriculum_data.remote(dry_run)
-    stage1_cpu_prepare.remote()
+    orchestrator_started = time.time()
+    root = Path("/data")
+
+    def persist(payload: dict) -> None:
+        commercial.reload()
+        write_run_summary(root, payload)
+        commercial.commit()
+
+    def bill(name: str, kind: str, rate: float, fn, *args):
+        t0 = time.time()
+        result = fn.remote(*args)
+        commercial.reload()
+        record_remote_container(
+            root,
+            name=name,
+            kind=kind,
+            remote_wall_sec=time.time() - t0,
+            rate_usd_per_hour=rate,
+        )
+        commercial.commit()
+        return result
+
+    def before_chunk() -> bool:
+        budget = refresh_conservative_budget(root, started=started, dry_run=dry_run)
+        persist({"status": "running", "dry_run": dry_run, "budget": budget})
+        return bool(budget["allow"])
+
+    prepared = bill("prepare_curriculum_data", "cpu", CPU_RATE_2_16, prepare_curriculum_data, dry_run)
+    bill("stage1_cpu_prepare", "cpu", CPU_RATE_2_16, stage1_cpu_prepare)
 
     def train_stage(stage: int, dry: bool):
-        return train_curriculum_stage_a100.remote(stage, dry)
+        return bill("train_curriculum_stage_a100", "gpu", GPU_RATE, train_curriculum_stage_a100, stage, dry)
 
     def evaluate(stage: int, dry: bool):
-        return evaluate_curriculum_stage.remote(stage, dry)
+        report = bill("evaluate_curriculum_stage", "cpu", CPU_RATE_2_16, evaluate_curriculum_stage, stage, dry)
+        commercial.reload()
+        ledger_spent = refresh_conservative_budget(root, started=started, dry_run=dry_run)
+        report["spent_usd"] = ledger_spent["spent_usd"]
+        return report
 
     def train_vocoder(dry: bool):
-        return train_vocoder_chunk_a100.remote(dry)
+        return bill("train_vocoder_chunk_a100", "gpu", GPU_RATE, train_vocoder_chunk_a100, dry)
 
     def evaluate_vocoder(dry: bool):
-        report = vocoder_cpu_evaluate.remote()
+        report = bill("vocoder_cpu_evaluate", "cpu", CPU_RATE_2_8, vocoder_cpu_evaluate)
+        commercial.reload()
+        budget = refresh_conservative_budget(root, started=started, dry_run=dry_run)
+        report["spent_usd"] = budget["spent_usd"]
         if dry:
             report["decision"] = "stop"
             report["dry_run"] = True
+        elif not budget["allow"]:
+            report["decision"] = "stop"
         return report
 
     result = run_curriculum(
@@ -477,10 +646,20 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
         evaluate_vocoder=evaluate_vocoder,
         dry_run=dry_run,
         max_chunks=1 if dry_run else 20,
+        before_chunk=before_chunk,
     )
     commercial.reload()
-    result["billing"] = reconcile_modal_billing(Path("/data"), started=started)
-    commercial.commit()
+    record_remote_container(
+        root,
+        name="orchestrate_curriculum",
+        kind="cpu",
+        remote_wall_sec=time.time() - orchestrator_started,
+        rate_usd_per_hour=CPU_RATE_1_4,
+    )
+    result["billing"] = reconcile_modal_billing(root, started=started)
+    result["budget"] = refresh_conservative_budget(root, started=started, dry_run=dry_run)
+    result["status"] = "finished"
+    persist(result)
     return result
 
 
