@@ -2,7 +2,7 @@
 
 設計の手続きが正しいことだけを、Lean 4 で確かめる。決定日は 2027-01-01 15:58 JST。TLA+ は採らない。
 
-対象は次の 4 つに限る。
+対象は次の 5 つに限る。
 
 | 性質 | 置き場 |
 |---|---|
@@ -10,10 +10,11 @@
 | 非商用の項目は商用の学習と Volume に届かない。未確認の J-POP 候補は非商用 | [formal/PhonkGenerate/Rights.lean](../formal/PhonkGenerate/Rights.lean) |
 | 費用が 85 ドルを超える支出は始めない。上限は 2027-01-01 16:27 JST に確定 | [formal/PhonkGenerate/Cost.lean](../formal/PhonkGenerate/Cost.lean) |
 | 微調整は、つくよみちゃんのみの学習と評価と go のあと | [formal/PhonkGenerate/Gate.lean](../formal/PhonkGenerate/Gate.lean) |
+| consistency distillation は、M4 Air の遅延測定と評価と go と、85 ドル以内の費用のあと | [formal/PhonkGenerate/Gate.lean](../formal/PhonkGenerate/Gate.lean) |
 
 現行の楽譜検査の置き換えではない。楽譜の検査は TypeScript のままとする。音声が音楽として正しいことは、ここでは証明しない。既知の答えがある合成音で、評価の道具が答えを取り戻せるかを見る。手順は [evaluation.md](evaluation.md)。
 
-役割は分ける。Lean 4 は手続きの正しさだけを見る。対象は段階の順、権利、85 ドル上限、微調整ゲート。Gherkin と pytest-bdd は、LLM が出す曲プランの意図だけを見る。既知解答の試験は音声の DSP を見る。最終判断は聴取で行う。
+役割は分ける。Lean 4 は手続きの正しさだけを見る。対象は段階の順、権利、85 ドル上限、微調整ゲート、蒸留ゲート。Gherkin と pytest-bdd は、LLM が出す曲プランの意図だけを見る。既知解答の試験は音声の DSP を見る。最終判断は聴取で行う。
 
 ## 採らなかったこと
 

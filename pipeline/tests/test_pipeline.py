@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from pipeline.cost import allow_step, cost_usd, would_exceed
-from pipeline.curriculum import finetune_allowed, stage_allowed
+from pipeline.curriculum import distillation_allowed, finetune_allowed, stage_allowed
 from pipeline.pdmx import split_rows
 from pipeline.render_tsukuyomi import labels_from_ust, parse_ust
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assert_commercial_clean, assign_split
@@ -60,6 +60,15 @@ class CurriculumTest(unittest.TestCase):
         self.assertFalse(finetune_allowed(tsukuyomi_trained=True, evaluated=True, decision=None))
         self.assertFalse(finetune_allowed(tsukuyomi_trained=True, evaluated=False, decision="go"))
         self.assertTrue(finetune_allowed(tsukuyomi_trained=True, evaluated=True, decision="go"))
+
+    def test_distillation_gate(self):
+        ready = dict(latency_measured=True, too_slow=True, evaluated=True, decision="go", cost_fits=True)
+        self.assertTrue(distillation_allowed(**ready))
+        self.assertFalse(distillation_allowed(**{**ready, "latency_measured": False}))
+        self.assertFalse(distillation_allowed(**{**ready, "too_slow": False}))
+        self.assertFalse(distillation_allowed(**{**ready, "evaluated": False}))
+        self.assertFalse(distillation_allowed(**{**ready, "decision": None}))
+        self.assertFalse(distillation_allowed(**{**ready, "cost_fits": False}))
 
 
 class PdmxTest(unittest.TestCase):

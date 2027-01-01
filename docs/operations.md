@@ -20,6 +20,7 @@
 - 本学習の前に、A100、H100、L4 で 10 分ずつの試行をする。試行は月額無料クレジット 30 ドルの範囲に収める。
 - 本学習の合計費用は 85 ドルで止める。途中の重みは Volume にチェックポイントとして残す。
 - つくよみちゃんだけで学習したモデルを評価するまで、微調整は始めない。可否は研究ログに残す。
+- consistency distillation は、M4 Air の遅延を測り、評価するまで始めない。費用は 85 ドル以内。可否は研究ログに残す。
 - 段階 1 の手元手順と Modal の入口は [training-pipeline.md](training-pipeline.md)。
 - Freesound を取るときは、利用者が `FREESOUND_API_KEY` を環境変数に置く。鍵はリポジトリに書かない。
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
