@@ -1,4 +1,6 @@
 out/
+data/
+formal/.lake/
 __pycache__/
 .DS_Store
 bench/.yomi

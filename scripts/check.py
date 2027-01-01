@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 5 * 1024 * 1024
 BLOCKED_SUFFIXES = {".wav", ".flac", ".safetensors", ".ckpt", ".gguf"}
-SKIP_DIRS = {".git", "vendor", "out", "__pycache__", "node_modules"}
+SKIP_DIRS = {".git", "vendor", "out", "__pycache__", "node_modules", "data", ".lake"}
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SECRET_PATTERNS = [
     ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
