@@ -25,9 +25,11 @@ def train_lora(
     lora: bool = True,
 ) -> dict:
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoModelForCausalLM
 
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    from pipeline.llm.tokenizer import load_candidate_tokenizer
+
+    tokenizer = load_candidate_tokenizer(model_id)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.bfloat16)

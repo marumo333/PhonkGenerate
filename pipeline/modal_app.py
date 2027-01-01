@@ -864,25 +864,141 @@ def llm_eval_cpu(limit: int = 10) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=2.0,
+    memory=8192,
+    timeout=1800,
+    volumes={"/data": commercial},
+)
+def llm_tokenizer_check() -> dict:
+    """同じ像で候補トークナイザを読み、日本語を符号化できることを先に見る。"""
+    from pipeline.llm.tokenizer import check_candidate_tokenizers
+
+    commercial.reload()
+    report = check_candidate_tokenizers(Path("/data"))
+    commercial.commit()
+    print("[llm-dry] tokenizers", report, flush=True)
+    return report
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
     cpu=1.0,
     memory=4096,
     timeout=7200,
     volumes={"/data": commercial},
 )
-def llm_dry() -> dict:
+def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
+    from datetime import datetime, timezone
+
+    from pipeline.billing import (
+        CPU_RATE_1_4,
+        CPU_RATE_2_8,
+        fetch_modal_app_cost,
+        record_remote_container,
+    )
+    from pipeline.cost import container_rate_usd_per_hour
     from pipeline.llm.dataset import write_dataset
-    from pipeline.llm.estimate import write_estimate
+    from pipeline.llm.dry_teacher import prepare_teacher_dry
+    from pipeline.llm.estimate import LLM_STOP_USD, write_estimate
     from pipeline.llm.plans import export_plans
+    from pipeline.production import load_ledger, save_ledger
+
+    started = datetime.now(timezone.utc)
+    orchestrator_started = time.time()
+    root = Path("/data")
+    teacher_files = teacher_files or {}
+    h100_rate = container_rate_usd_per_hour(gpu=True, cpu_cores=2.0, memory_mib=32768, gpu_name="H100")
+
+    def bill(name: str, kind: str, rate: float, fn, *args):
+        t0 = time.time()
+        result = fn.remote(*args)
+        commercial.reload()
+        record_remote_container(
+            root,
+            name=name,
+            kind=kind,
+            remote_wall_sec=time.time() - t0,
+            rate_usd_per_hour=rate,
+            ledger_file="llm-ledger.json",
+            stop_usd=LLM_STOP_USD,
+        )
+        commercial.commit()
+        return result
 
     commercial.reload()
-    export_plans(20, Path("/data/llm/plans.jsonl"), seed=20270102)
-    # 乾式は仮の依頼文。本番の教師 JSONL は llm-ingest で取り込む。
-    manifest = write_dataset(Path("/data"), plan_count=20, requests_each=2, seed=20270102)
+    tokenizer_report = bill("llm_tokenizer_check", "cpu", CPU_RATE_2_8, llm_tokenizer_check)
+    ingest = None
+    if teacher_files:
+        if not plans_text:
+            raise RuntimeError("教師 JSONL を使う llm-dry には plans が要る")
+        plans_path = root / "llm" / "plans.jsonl"
+        teacher_dir = root / "llm" / "teacher"
+        plans_path.parent.mkdir(parents=True, exist_ok=True)
+        teacher_dir.mkdir(parents=True, exist_ok=True)
+        plans_path.write_text(plans_text, encoding="utf-8")
+        for name, text in teacher_files.items():
+            (teacher_dir / name).write_text(text, encoding="utf-8")
+        ingest = prepare_teacher_dry(root, plans_path=plans_path, teacher_dir=teacher_dir)
+        print(ingest["printed"], flush=True)
+        manifest = ingest["manifest"]
+    else:
+        export_plans(20, Path("/data/llm/plans.jsonl"), seed=20270102)
+        # 乾式は仮の依頼文。本番の教師 JSONL は llm-ingest で取り込む。
+        manifest = write_dataset(Path("/data"), plan_count=20, requests_each=2, seed=20270102)
     estimate = write_estimate(Path("/data/production/llm-estimate.json"))
     commercial.commit()
-    trained = llm_lora_h100.remote(10, True)
-    evaluated = llm_eval_cpu.remote(10)
-    return {"manifest": manifest, "estimate": estimate, "trained": trained, "eval": evaluated, "dry": True}
+    from pipeline.billing import SCALEDOWN_WINDOW_SEC
+    from pipeline.cost import billed_usd
+
+    ledger = load_ledger(root / "production" / "llm-ledger.json")
+    spent = float(ledger.get("spent_usd") or 0.0)
+    projected = billed_usd(1800 + SCALEDOWN_WINDOW_SEC, h100_rate) + billed_usd(600 + SCALEDOWN_WINDOW_SEC, CPU_RATE_2_8)
+    if spent + projected >= LLM_STOP_USD:
+        raise RuntimeError(f"LLM の投影が停止線 {LLM_STOP_USD} ドルに達する")
+    trained = bill("llm_lora_h100", "gpu", h100_rate, llm_lora_h100, 10, True)
+    evaluated = bill("llm_eval_cpu", "cpu", CPU_RATE_2_8, llm_eval_cpu, 10)
+    commercial.reload()
+    record_remote_container(
+        root,
+        name="llm_dry",
+        kind="cpu",
+        remote_wall_sec=time.time() - orchestrator_started,
+        rate_usd_per_hour=CPU_RATE_1_4,
+        ledger_file="llm-ledger.json",
+        stop_usd=LLM_STOP_USD,
+    )
+    ledger = load_ledger(root / "production" / "llm-ledger.json")
+    fetched = fetch_modal_app_cost(started=started)
+    if fetched.get("modal_usd") is not None:
+        ledger["modal_usd"] = float(fetched["modal_usd"])
+        from pipeline.billing import conservative_spent
+
+        ledger["spent_usd"] = conservative_spent(
+            ledger_usd=float(ledger.get("container_usd") or 0.0),
+            modal_usd=ledger.get("modal_usd"),
+        )
+        ledger["billed_usd"] = ledger["spent_usd"]
+    ledger["stop_usd"] = LLM_STOP_USD
+    save_ledger(root / "production" / "llm-ledger.json", ledger)
+    commercial.commit()
+    return {
+        "manifest": manifest,
+        "estimate": estimate,
+        "trained": trained,
+        "eval": evaluated,
+        "tokenizers": tokenizer_report,
+        "ingest": ingest,
+        "billing": {
+            "spent_usd": ledger.get("spent_usd"),
+            "container_usd": ledger.get("container_usd"),
+            "modal_usd": ledger.get("modal_usd"),
+            "stop_usd": LLM_STOP_USD,
+            "ledger": "/data/production/llm-ledger.json",
+        },
+        "dry": True,
+        "teacher": bool(teacher_files),
+    }
 
 
 @app.function(
@@ -999,7 +1115,20 @@ def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher
         from pipeline.production import run_preflight
 
         run_preflight(require_lean=True)
-        print(llm_dry.remote())
+        if teacher_dir:
+            if not plans:
+                raise SystemExit("llm-dry に教師を渡すときは --plans と --teacher-dir が要る")
+            plans_text = Path(plans).read_text(encoding="utf-8")
+            uploaded = {path.name: path.read_text(encoding="utf-8") for path in sorted(Path(teacher_dir).glob("*.jsonl"))}
+            if not uploaded:
+                raise SystemExit("teacher-dir に JSONL が無い")
+            result = llm_dry.remote(plans_text, uploaded)
+            ingest = result.get("ingest") or {}
+            if ingest.get("printed"):
+                print(ingest["printed"])
+            print(result)
+        else:
+            print(llm_dry.remote())
     elif action == "llm-gen":
         from pipeline.production import run_preflight
 

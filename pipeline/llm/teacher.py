@@ -57,15 +57,17 @@ def build_teacher_prompt(plan: dict) -> str:
 
 def load_teacher(model_id: str | None = None):
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoModelForCausalLM
+
+    from pipeline.llm.tokenizer import load_candidate_tokenizer
 
     chosen = model_id or TEACHER_DEFAULT
     try:
-        tokenizer = AutoTokenizer.from_pretrained(chosen)
+        tokenizer = load_candidate_tokenizer(chosen)
         model = AutoModelForCausalLM.from_pretrained(chosen, torch_dtype=torch.bfloat16, device_map="auto")
     except Exception:
         chosen = TEACHER_FALLBACK
-        tokenizer = AutoTokenizer.from_pretrained(chosen)
+        tokenizer = load_candidate_tokenizer(chosen)
         model = AutoModelForCausalLM.from_pretrained(chosen, torch_dtype=torch.bfloat16, device_map="auto")
     model.eval()
     return chosen, tokenizer, model

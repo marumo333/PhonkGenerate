@@ -45,7 +45,9 @@ regex==2026.12.32
 peft==0.22.0
 psutil==7.2.2
 PyYAML==6.0.5
-sentencepiece==0.2.3
+# sentencepiece 0.2.3 は protobuf 7 の gencode。Modal の実行時は protobuf 6。
+protobuf==6.33.5
+sentencepiece==0.2.2
 tokenizers==0.22.1
 tqdm==4.70.2
 transformers==4.57.6

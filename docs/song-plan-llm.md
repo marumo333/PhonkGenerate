@@ -31,13 +31,16 @@ PEFT は Hugging Face のライブラリで、ライセンスは Apache 2.0。�
 ```bash
 modal run --detach pipeline/modal_app.py --action llm-dry
 python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20270102
+modal run pipeline/modal_app.py --action llm-dry --plans /tmp/llm-plans.jsonl --teacher-dir /tmp/llm-teacher
 modal run pipeline/modal_app.py --action llm-ingest --plans /tmp/llm-plans.jsonl --teacher-dir /tmp/llm-teacher
 modal run --detach pipeline/modal_app.py --action llm-gen
 modal run --detach pipeline/modal_app.py --action llm-train-ab
 modal run --detach pipeline/modal_app.py --action llm-eval
 ```
 
-`llm-dry` は 20 プラン、依頼 2 つずつ、候補ごとに LoRA 10 ステップ、評価 10 件。乾式の依頼文は仮データ。本番の依頼文と歌詞は教師の JSONL を `llm-ingest` で取り込む。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
+`llm-dry` は最初に、同じ像で候補 A/B のトークナイザを読み、日本語の一文を符号化する。`--teacher-dir` が無いときは 20 プラン、依頼 2 つずつの仮データ。`--teacher-dir` があるときは教師 JSONL を上げ、検査の通過と却下の件数と理由を出し、通過した対から小さな学習分割を作る。評価 100 件は学習に入れない。そのあと候補ごとに LoRA 10 ステップ、評価 10 件。請求は `/data/production/llm-ledger.json` に書き、投影が 12 ドルに達したら次を始めない。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
+
+トークナイザは `use_fast=True` で読む。llm-jp は Hub の `tokenizer.json` を使う。Sarashina は `tokenizer.model` しか無いので、一度だけ速い `tokenizer.json` に変換して Volume に置く。`sentencepiece` は 0.2.2、`protobuf` は 6.33.5。0.2.3 は protobuf 7 の gencode で、Modal の実行時 protobuf 6 と合わない。
 
 Modal の像は `add_local_python_source("pipeline")` で `.py` だけを載せる。実行時に読む `pipeline/song_plan_schema.json`、`pipeline/llm/testset_box30.json`、`pipeline/llm/testset_extra70.json`、`pipeline/llm/ng_words.json`、`pipeline/llm/blocklist_ngrams.json` は `add_local_file` で `/root/pipeline/...` に載せる。Lean の証明は手元の検査で使い、コンテナは読まない。
 

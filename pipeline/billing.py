@@ -61,14 +61,14 @@ def projected_next_chunk_usd(*, dry_run: bool) -> float:
     )
 
 
-def _recompute_spent(ledger: dict) -> dict:
+def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
     containers = ledger.get("containers") or []
     container_usd = sum(float(item.get("billed_usd") or 0.0) for item in containers)
     ledger["containers"] = containers
     ledger["container_usd"] = container_usd
     ledger["spent_usd"] = conservative_spent(ledger_usd=container_usd, modal_usd=ledger.get("modal_usd"))
     ledger["billed_usd"] = ledger["spent_usd"]
-    ledger["stop_usd"] = STOP_USD
+    ledger["stop_usd"] = stop_usd
     return ledger
 
 
@@ -79,13 +79,15 @@ def record_remote_container(
     kind: str,
     remote_wall_sec: float,
     rate_usd_per_hour: float,
+    ledger_file: str = "ledger.json",
+    stop_usd: float = STOP_USD,
 ) -> dict:
     """remote の待ち時間と縮小待ちを台帳へ足す。待ち時間は起動を含む。"""
     if remote_wall_sec < 0:
         raise ValueError("壁時計の秒は 0 以上")
     billed_sec = float(remote_wall_sec) + float(SCALEDOWN_WINDOW_SEC)
     billed = billed_usd(billed_sec, rate_usd_per_hour)
-    path = root / "production" / "ledger.json"
+    path = root / "production" / ledger_file
     ledger = load_ledger(path)
     containers = ledger.setdefault("containers", [])
     containers.append(
@@ -99,7 +101,7 @@ def record_remote_container(
             "billed_usd": billed,
         }
     )
-    _recompute_spent(ledger)
+    _recompute_spent(ledger, stop_usd=stop_usd)
     save_ledger(path, ledger)
     return {
         "name": name,

@@ -40,8 +40,9 @@ python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20
 ```
 
 2. 250 件ずつ教師に渡し、出力 JSONL を 1 ディレクトリに置く。
-3. 取り込む。
+3. 取り込む。乾式で教師データを使うときは次。
 
 ```bash
+modal run pipeline/modal_app.py --action llm-dry --plans /tmp/llm-plans.jsonl --teacher-dir /tmp/llm-teacher
 modal run pipeline/modal_app.py --action llm-ingest --plans /tmp/llm-plans.jsonl --teacher-dir /tmp/llm-teacher
 ```
