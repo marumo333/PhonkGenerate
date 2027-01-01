@@ -14,10 +14,18 @@ from pipeline.curriculum import stage_allowed
 
 CHUNK_STEPS = 100
 VOCODER_MAX_STEPS = 110_000
-# 880c1b3 の A100 測定。最適化後の値は bench-a100 が測るまで、この値で上限を見る。
-ACOUSTIC_SEC_PER_STEP = 1.0116
-VOCODER_SEC_PER_STEP = 0.4308
+# 97dbabd の A100 測定。音響は bf16 と reduce-overhead。ボコーダは 0.1625。
+ACOUSTIC_SEC_PER_STEP = 0.1534
+VOCODER_SEC_PER_STEP = 0.1625
+CHUNK_MINUTES = 45
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def chunk_steps_for_minutes(sec_per_step: float, minutes: float = CHUNK_MINUTES) -> int:
+    """コンパイルをコンテナごとに払うので、1 塊は 30〜60 分ぶんのステップにする。"""
+    if sec_per_step <= 0 or minutes <= 0:
+        raise ValueError("秒/ステップと分は正")
+    return max(1, int(minutes * 60.0 / sec_per_step))
 
 
 def allow_chunk(steps_done: int, chunk_steps: int, sec_per_step: float, cap: float = CAP_USD) -> bool:

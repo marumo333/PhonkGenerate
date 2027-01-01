@@ -1,0 +1,54 @@
+"""カリキュラム全体の外側。Modal の関数は呼び出し側が渡す。"""
+from __future__ import annotations
+
+from pipeline.cost import CAP_USD
+
+
+def next_action(*, stage: int, decision: str, spent_usd: float) -> str:
+    if spent_usd >= CAP_USD or decision == "stop":
+        return "stop"
+    if decision == "advance":
+        return "advance" if stage < 5 else "vocoder"
+    return "continue"
+
+
+def run_curriculum(*, prepare, train_stage, evaluate, train_vocoder, evaluate_vocoder, dry_run: bool, max_chunks: int) -> dict:
+    prepared = prepare(dry_run)
+    history = []
+    stage = 1
+    spent = 0.0
+    while stage <= 5:
+        decision = "continue"
+        chunks = 0
+        while decision == "continue" and chunks < max_chunks:
+            trained = train_stage(stage, dry_run)
+            evaluated = evaluate(stage, dry_run)
+            spent = float(evaluated.get("spent_usd") or spent)
+            decision = evaluated.get("decision", "continue")
+            history.append({"stage": stage, "train": trained, "eval": evaluated})
+            chunks += 1
+            action = next_action(stage=stage, decision=decision, spent_usd=spent)
+            if action == "stop":
+                return {"prepared": prepared, "history": history, "stopped": "cap-or-stop", "dry_run": dry_run}
+            if action in {"advance", "vocoder"}:
+                stage += 1
+                break
+        else:
+            if stage <= 5 and decision != "advance":
+                return {"prepared": prepared, "history": history, "stopped": "chunk-limit", "stage": stage, "dry_run": dry_run}
+    vocoder_decision = "continue"
+    vocoder_chunks = []
+    while vocoder_decision == "continue" and len(vocoder_chunks) < max_chunks:
+        vocoder_chunks.append(train_vocoder(dry_run))
+        evaluated = evaluate_vocoder(dry_run)
+        vocoder_decision = evaluated.get("decision", "stop")
+        spent = float(evaluated.get("spent_usd") or spent)
+        if spent >= CAP_USD:
+            vocoder_decision = "stop"
+    return {
+        "prepared": prepared,
+        "history": history,
+        "vocoder": vocoder_chunks,
+        "spent_usd": spent,
+        "dry_run": dry_run,
+    }

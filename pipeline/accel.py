@@ -27,10 +27,10 @@ def enable_cuda_math() -> dict:
     return report
 
 
-def make_adamw(parameters, *, lr: float, fused: bool) -> torch.optim.AdamW:
+def make_adamw(parameters, *, lr: float, fused: bool, betas: tuple[float, float] = (0.9, 0.999)) -> torch.optim.AdamW:
     if fused and torch.cuda.is_available():
-        return torch.optim.AdamW(parameters, lr=lr, fused=True)
-    return torch.optim.AdamW(parameters, lr=lr)
+        return torch.optim.AdamW(parameters, lr=lr, betas=betas, fused=True)
+    return torch.optim.AdamW(parameters, lr=lr, betas=betas)
 
 
 def autocast_bf16(enabled: bool):

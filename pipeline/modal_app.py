@@ -19,7 +19,13 @@ app = modal.App("phonkgenerate-train")
 image = (
     modal.Image.debian_slim(python_version="3.13")
     .apt_install("ffmpeg", "g++")
-    .pip_install("torch==2.16.0", "safetensors==0.7.0")
+    .pip_install(
+        "torch==2.16.0",
+        "safetensors==0.7.0",
+        "transformers==4.57.6",
+        "huggingface-hub==0.36.0",
+        "tokenizers==0.22.1",
+    )
     .pip_install_from_requirements("requirements.txt")
     .add_local_python_source("pipeline")
 )
@@ -116,9 +122,12 @@ def train_stage1_chunk_a100() -> dict:
 
     from pipeline.train_production import train_stage1_chunk
 
+    from pipeline.billing import close_gpu_bill, modal_call_id
+
     started = time.time()
+    call_id = modal_call_id()
     report = train_stage1_chunk(Path("/data"), container_started=started)
-    commercial.commit()
+    report.update(close_gpu_bill(Path("/data"), started=started, call_id=call_id, commit=commercial.commit))
     return report
 
 
@@ -228,9 +237,11 @@ def orchestrate_stage1(max_chunks: int = 20) -> dict:
     volumes={"/data": commercial},
 )
 def train_acoustic_a100() -> dict:
+    import time
+
     from pipeline.train_production import train_acoustic_production
 
-    report = train_acoustic_production(Path("/data"))
+    report = train_acoustic_production(Path("/data"), container_started=time.time())
     commercial.commit()
     return report
 
@@ -244,12 +255,106 @@ def train_acoustic_a100() -> dict:
     retries=modal.Retries(initial_delay=0.0, max_retries=10),
     volumes={"/data": commercial},
 )
-def train_vocoder_a100() -> dict:
+def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
+    import time
+
     from pipeline.train_production import train_vocoder_production
 
-    report = train_vocoder_production(Path("/data"))
-    commercial.commit()
+    from pipeline.billing import close_gpu_bill, modal_call_id
+
+    started = time.time()
+    call_id = modal_call_id()
+    report = train_vocoder_production(Path("/data"), steps=2 if dry_run else None, container_started=started)
+    report.update(close_gpu_bill(Path("/data"), started=started, call_id=call_id, commit=commercial.commit))
     return report
+
+
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=8192,
+    timeout=1800,
+    volumes={"/data": commercial},
+)
+def vocoder_cpu_evaluate() -> dict:
+    """ボコーダの塊のあと。歌唱の合格線は、まだ生成歌声が無いので見ない。"""
+    from pipeline.production import VOCODER_MAX_STEPS, load_ledger
+
+    commercial.reload()
+    ledger = load_ledger(Path("/data/production/ledger.json"))
+    steps = int(ledger.get("vocoder", {}).get("steps_done", 0))
+    spent = float(ledger.get("spent_usd", 0.0))
+    if spent >= 85.0:
+        decision = "stop"
+    elif steps >= VOCODER_MAX_STEPS:
+        decision = "stop"
+    else:
+        decision = "continue"
+    return {
+        "decision": decision,
+        "steps_done": steps,
+        "spent_usd": spent,
+        "pitch": "生成歌声が無いので未測定",
+        "cer": "whisper-large-v3-turbo は、乾いた歌声が出てから使う",
+        "rhythm": "ボコーダ単体では段階の合格にしない",
+    }
+
+
+@app.function(
+    image=image,
+    cpu=1.0,
+    memory=4096,
+    timeout=86400,
+    volumes={"/data": commercial},
+)
+def orchestrate_vocoder() -> dict:
+    chunks = []
+    decision = "continue"
+    while decision == "continue":
+        chunk = train_vocoder_chunk_a100.remote()
+        chunks.append(chunk)
+        evaluation = vocoder_cpu_evaluate.remote()
+        decision = evaluation["decision"]
+        if chunk.get("stopped") == "max-steps":
+            decision = "stop"
+    return {"decision": decision, "chunks": chunks, "evaluation": evaluation}
+
+
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=16384,
+    timeout=7200,
+    volumes={"/data": commercial},
+)
+def prepare_acoustic_data() -> dict:
+    """自作楽譜を書き、つくよみちゃん音源があればレンダリングする。足りないものは返す。"""
+    from pipeline.acoustic_data import acoustic_missing
+    from pipeline.download import download_tsukuyomi, tsukuyomi_voicebank
+    from pipeline.render_tsukuyomi import render_wav
+    from pipeline.scores_selfmade import write_self_made_scores
+
+    commercial.reload()
+    scores = write_self_made_scores(Path("/data"))
+    rendered = 0
+    try:
+        download_tsukuyomi(Path("/data"))
+        bank = tsukuyomi_voicebank(Path("/data"))
+        out = Path("/data/commercial/renders")
+        out.mkdir(parents=True, exist_ok=True)
+        for score in scores:
+            wav = out / (score.stem + ".wav")
+            labels = render_wav(score, wav, bank, "self-made")
+            wav.with_suffix(".labels.json").write_text(
+                __import__("json").dumps(labels, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            rendered += 1
+    except Exception as error:
+        commercial.commit()
+        return {"scores": len(scores), "rendered": rendered, "error": f"{type(error).__name__}: {error}", "missing": acoustic_missing(Path("/data"))}
+    commercial.commit()
+    return {"scores": len(scores), "rendered": rendered, "missing": acoustic_missing(Path("/data"))}
 
 
 @app.function(
@@ -271,6 +376,114 @@ def bench_a100() -> dict:
     return report
 
 
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=16384,
+    timeout=14400,
+    volumes={"/data": commercial},
+    secrets=[freesound_secret],
+)
+def prepare_curriculum_data(dry_run: bool = False) -> dict:
+    from pipeline.curriculum_data import prepare_curriculum
+
+    commercial.reload()
+    report = prepare_curriculum(Path("/data"), dry_run=dry_run)
+    commercial.commit()
+    return report
+
+
+@app.function(
+    image=image,
+    gpu="A100",
+    cpu=2.0,
+    memory=16384,
+    timeout=86400,
+    volumes={"/data": commercial},
+)
+def train_curriculum_stage_a100(stage: int, dry_run: bool = False) -> dict:
+    import time
+
+    from pipeline.billing import close_gpu_bill, modal_call_id
+    from pipeline.curriculum_train import train_acoustic_chunk, train_pattern_stage
+    from pipeline.train_production import train_stage1_chunk
+
+    started = time.time()
+    call_id = modal_call_id()
+    if stage == 1:
+        report = train_stage1_chunk(Path("/data"), chunk_steps=2 if dry_run else 100, container_started=started)
+    elif stage in {2, 5}:
+        report = train_pattern_stage(Path("/data"), stage, steps=2 if dry_run else 100, container_started=started)
+    else:
+        report = train_acoustic_chunk(Path("/data"), steps=2 if dry_run else None, dry_run=dry_run, container_started=started)
+    report.update(close_gpu_bill(Path("/data"), started=started, call_id=call_id, commit=commercial.commit))
+    return report
+
+
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=16384,
+    timeout=3600,
+    volumes={"/data": commercial},
+)
+def evaluate_curriculum_stage(stage: int, dry_run: bool = False) -> dict:
+    from pipeline.stage_eval import evaluate_stage
+
+    commercial.reload()
+    return evaluate_stage(Path("/data"), stage, dry_run=dry_run)
+
+
+@app.function(
+    image=image,
+    cpu=1.0,
+    memory=4096,
+    timeout=86400,
+    volumes={"/data": commercial},
+    secrets=[freesound_secret],
+)
+def orchestrate_curriculum(dry_run: bool = False) -> dict:
+    from datetime import datetime, timezone
+
+    from pipeline.billing import reconcile_modal_billing
+    from pipeline.curriculum_run import run_curriculum
+    from pipeline.train_production import cache_stage1_grids
+
+    started = datetime.now(timezone.utc)
+    prepared = prepare_curriculum_data.remote(dry_run)
+    stage1_cpu_prepare.remote()
+
+    def train_stage(stage: int, dry: bool):
+        return train_curriculum_stage_a100.remote(stage, dry)
+
+    def evaluate(stage: int, dry: bool):
+        return evaluate_curriculum_stage.remote(stage, dry)
+
+    def train_vocoder(dry: bool):
+        return train_vocoder_chunk_a100.remote(dry)
+
+    def evaluate_vocoder(dry: bool):
+        report = vocoder_cpu_evaluate.remote()
+        if dry:
+            report["decision"] = "stop"
+            report["dry_run"] = True
+        return report
+
+    result = run_curriculum(
+        prepare=lambda dry: prepared,
+        train_stage=train_stage,
+        evaluate=evaluate,
+        train_vocoder=train_vocoder,
+        evaluate_vocoder=evaluate_vocoder,
+        dry_run=dry_run,
+        max_chunks=1 if dry_run else 20,
+    )
+    commercial.reload()
+    result["billing"] = reconcile_modal_billing(Path("/data"), started=started)
+    commercial.commit()
+    return result
+
+
 @app.local_entrypoint()
 def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
@@ -289,14 +502,26 @@ def main(action: str = "stage1-smoke", steps: int = 20):
 
         run_preflight(require_lean=True)
         print(train_acoustic_a100.remote())
+    elif action == "prepare-acoustic-data":
+        print(prepare_acoustic_data.remote())
     elif action == "train-vocoder-a100":
         from pipeline.production import run_preflight
 
         run_preflight(require_lean=True)
-        print(train_vocoder_a100.remote())
+        print(orchestrate_vocoder.remote())
     elif action == "bench-a100":
         print(bench_a100.remote())
+    elif action == "run-curriculum-dry":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(orchestrate_curriculum.remote(True))
+    elif action == "run-curriculum":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(orchestrate_curriculum.remote(False))
     else:
         raise SystemExit(
-            "action は prepare-stage1 / stage1-smoke / stage1-train / train-stage1-a100 / train-acoustic-a100 / train-vocoder-a100 / bench-a100"
+            "action は run-curriculum-dry / run-curriculum / prepare-stage1 / bench-a100"
         )

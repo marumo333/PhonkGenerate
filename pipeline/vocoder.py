@@ -101,15 +101,20 @@ class PeriodDiscriminator(nn.Module):
             )
         self.out = weight_norm(nn.Conv2d(1024, 1, (3, 1), padding=(1, 0)))
 
-    def forward(self, audio: torch.Tensor) -> torch.Tensor:
+    def forward(self, audio: torch.Tensor, return_features: bool = False):
         batch, _, length = audio.shape
         if length % self.period:
             audio = F.pad(audio, (0, self.period - length % self.period))
             length = audio.shape[-1]
         x = audio.view(batch, 1, length // self.period, self.period)
+        features = []
         for conv in self.convs:
             x = F.leaky_relu(conv(x), 0.1)
-        return self.out(x).flatten(1)
+            features.append(x)
+        score = self.out(x).flatten(1)
+        if return_features:
+            return score, features
+        return score
 
 
 class MultiPeriodDiscriminator(nn.Module):
@@ -117,8 +122,31 @@ class MultiPeriodDiscriminator(nn.Module):
         super().__init__()
         self.periods = nn.ModuleList(PeriodDiscriminator(period) for period in (2, 3, 5, 7, 11))
 
-    def forward(self, audio: torch.Tensor) -> list[torch.Tensor]:
-        return [disc(audio) for disc in self.periods]
+    def forward(self, audio: torch.Tensor, return_features: bool = False):
+        scores = []
+        features = []
+        for disc in self.periods:
+            if return_features:
+                score, fmap = disc(audio, return_features=True)
+                scores.append(score)
+                features.append(fmap)
+            else:
+                scores.append(disc(audio))
+        if return_features:
+            return scores, features
+        return scores
+
+
+def feature_matching_loss(real_features, fake_features) -> torch.Tensor:
+    """BigVGAN と同じく、識別器の中間特徴の L1 を足す。"""
+    loss = None
+    for real_maps, fake_maps in zip(real_features, fake_features, strict=True):
+        for real_map, fake_map in zip(real_maps, fake_maps, strict=True):
+            term = F.l1_loss(fake_map, real_map.detach())
+            loss = term if loss is None else loss + term
+    if loss is None:
+        raise ValueError("特徴が空")
+    return loss * 2.0
 
 
 def generator_param_count() -> int:

@@ -101,7 +101,14 @@ modal run pipeline/modal_app.py --action stage1-smoke
 
 学習は内側と外側に分ける。A100 の内側は、格子を読んで学習するだけにする。参照素材の校正と、拍の判定は CPU で一度行う。費用の台帳は、ステップ時間ではなく、GPU コンテナの起動から終了までの秒で書く。拍検出の前に、音声を hop 512 の倍数まで無音で伸ばす。平滑窓がオンセット包絡より長いときも、末尾を伸ばす。1 件の失敗は報告にエラーとして残し、判定全体は止めない。
 
-浅い拡散の音響モデルは `--action train-acoustic-a100`。ボコーダは `--action train-vocoder-a100`。どちらも段階の順と 85 ドル上限を見る。チェックポイントは商用 Volume の `/data/production/`。
+通しの実行は、データを揃えてから段階 1〜5 とボコーダを順に回す。乾式は各段階 2 ステップで、データの用意、学習、評価、進行、85 ドル上限を確かめる。
+
+```bash
+modal run --detach pipeline/modal_app.py --action run-curriculum-dry
+modal run --detach pipeline/modal_app.py --action run-curriculum
+```
+
+GPU の請求は、関数の入口から Volume への書き込みが終わるまでを数える。画像の取得は、この時計に入らない。乾式のあと、台帳と Modal の billing report を `production/billing-reconcile.json` に並べる。報告は時間単位で、反映まで数分かかることがある。
 
 ## 手元の段階 1
 

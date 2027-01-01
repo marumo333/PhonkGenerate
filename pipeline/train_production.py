@@ -223,70 +223,43 @@ def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_c
     return summary
 
 
-def train_acoustic_production(root: Path, *, steps: int = CHUNK_STEPS) -> dict:
-    ledger_path = root / "production" / "ledger.json"
-    ledger = load_ledger(ledger_path)
-    finished = finished_stages(ledger)
-    if 2 not in finished:
-        raise RuntimeError("段階 3 の音響学習は、段階 2 のあと")
-    singing = list((root / "commercial" / "tsukuyomi").glob("**/*.wav")) if (root / "commercial" / "tsukuyomi").exists() else []
-    if not singing:
-        raise RuntimeError("歌唱の学習音声が無い。つくよみちゃんのレンダリングが先。")
-    device = _device()
-    model = ShallowDiffusionAcoustic().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
-    out_dir = root / "production" / "acoustic"
-    checkpoint = out_dir / "acoustic.pt"
-    start = resume_step(ledger, 3)
-    if checkpoint.exists():
-        payload = torch.load(checkpoint, map_location=device, weights_only=True)
-        model.load_state_dict(payload["model"])
-        optimizer.load_state_dict(payload["optimizer"])
-        start = int(payload["step"])
-    if not allow_chunk(start, steps, ACOUSTIC_SEC_PER_STEP):
-        raise RuntimeError("85 ドル上限を超えるので、音響の塊を始めない")
-    model.train()
-    last = None
-    began = time.perf_counter()
-    for _ in range(steps):
-        batch = synthetic_batch(2, 32, 8, device)
-        optimizer.zero_grad(set_to_none=True)
-        loss = diffusion_loss(model, batch)
-        loss.backward()
-        optimizer.step()
-        last = float(loss.detach())
-    elapsed = time.perf_counter() - began
-    sec = elapsed / max(1, steps)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": start + steps}, checkpoint)
-    spent = float(ledger.get("spent_usd", 0.0)) + cost_usd(steps, sec)
-    record_chunk(ledger_path, stage=3, steps_done=start + steps, sec_per_step=sec, spent_usd=spent)
-    return {
-        "stage": 3,
-        "device": device,
-        "steps_done": start + steps,
-        "loss_last": last,
-        "sec_per_step": sec,
-        "spent_usd": spent,
-        "note": "歌唱ラベルが揃うまでの入口。合成バッチ。合格にはしない。",
-        "pitch_min": PITCH_MIN,
-        "cer_rule": f"min(UTAU ref + {CER_MARGIN}, {CER_CAP})",
-    }
+def train_acoustic_production(root: Path, *, steps: int | None = None, container_started: float | None = None) -> dict:
+    from pipeline.acoustic_data import acoustic_missing
+
+    missing = acoustic_missing(root)
+    if missing:
+        raise RuntimeError("音響の学習データが足りない: " + " / ".join(missing))
+    raise RuntimeError("音響の学習データはあるが、この入口はまだ塊の学習を始めていない")
 
 
-def train_vocoder_production(root: Path, *, steps: int = CHUNK_STEPS) -> dict:
-    if steps > VOCODER_MAX_STEPS:
-        raise RuntimeError("ボコーダは最大 110000 ステップ")
-    paths, items = commercial_stage_paths(root, 1)
+def _vocoder_paths(root: Path) -> list[Path]:
+    from pipeline.dataset_audio import commercial_audio_paths
+
+    paths = commercial_audio_paths(root)
     if not paths:
         raise RuntimeError("ボコーダの学習に使う商用音声が無い")
+    return paths
+
+
+def train_vocoder_production(root: Path, *, steps: int | None = None, container_started: float | None = None) -> dict:
+    from torch.utils.data import DataLoader
+
+    from pipeline.accel import autocast_bf16, enable_cuda_math, make_adamw
+    from pipeline.dataset_audio import VocoderSegments
+    from pipeline.mel import torch_logmel
+    from pipeline.production import chunk_steps_for_minutes
+    from pipeline.vocoder import feature_matching_loss
+
+    began = time.time() if container_started is None else container_started
+    paths = _vocoder_paths(root)
     ledger_path = root / "production" / "ledger.json"
     ledger = load_ledger(ledger_path)
     device = _device()
+    enable_cuda_math()
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
-    opt_g = torch.optim.AdamW(generator.parameters(), lr=1e-4, betas=(0.8, 0.99))
-    opt_d = torch.optim.AdamW(discriminator.parameters(), lr=1e-4, betas=(0.8, 0.99))
+    opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
+    opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     out_dir = root / "production" / "vocoder"
     checkpoint = out_dir / "vocoder.pt"
     start = int(ledger.get("vocoder", {}).get("steps_done", 0))
@@ -294,73 +267,123 @@ def train_vocoder_production(root: Path, *, steps: int = CHUNK_STEPS) -> dict:
         payload = torch.load(checkpoint, map_location=device, weights_only=True)
         generator.load_state_dict(payload["generator"])
         discriminator.load_state_dict(payload["discriminator"])
+        if "opt_g" in payload:
+            opt_g.load_state_dict(payload["opt_g"])
+            opt_d.load_state_dict(payload["opt_d"])
         start = int(payload["step"])
     if start >= VOCODER_MAX_STEPS:
         return {"steps_done": start, "stopped": "max-steps"}
+    if steps is None:
+        steps = chunk_steps_for_minutes(VOCODER_SEC_PER_STEP)
     steps = min(steps, VOCODER_MAX_STEPS - start)
-    if not allow_chunk(start, steps, VOCODER_SEC_PER_STEP):
+    spent_before = float(ledger.get("spent_usd", 0.0))
+    projected = spent_before + cost_usd(steps, VOCODER_SEC_PER_STEP)
+    if spent_before >= CAP_USD or projected > CAP_USD:
         raise RuntimeError("85 ドル上限を超えるので、ボコーダの塊を始めない")
-    audio = decode_mono(paths[0], SAMPLE_RATE)
-    mel_np = wav_to_mel(audio)
-    frames = mel_np.shape[1]
-    segment_frames = 32
-    if frames < segment_frames:
-        mel_np = np.pad(mel_np, ((0, 0), (0, segment_frames - frames)))
-        audio = np.pad(audio, (0, segment_frames * HOP - audio.size))
-        frames = segment_frames
-    batch = 16
-    mels = []
-    waves = []
-    for index in range(batch):
-        start_frame = (index * segment_frames) % max(1, frames - segment_frames + 1)
-        mels.append(mel_np[:, start_frame : start_frame + segment_frames])
-        sample_start = start_frame * HOP
-        waves.append(audio[sample_start : sample_start + segment_frames * HOP])
-    mel = torch.tensor(np.stack(mels), device=device)
-    wave = torch.tensor(np.stack(waves), device=device).unsqueeze(1)
+    raw_generator = generator
+    raw_discriminator = discriminator
+    if device == "cuda":
+        generator = torch.compile(generator, mode="reduce-overhead")
+        discriminator = torch.compile(discriminator, mode="reduce-overhead")
+    loader = DataLoader(
+        VocoderSegments(paths),
+        batch_size=16,
+        shuffle=True,
+        num_workers=2,
+        pin_memory=device == "cuda",
+        drop_last=True,
+    )
     generator.train()
     discriminator.train()
-    began = time.perf_counter()
     last = None
-    for _ in range(steps):
-        fake = generator(mel)[..., : wave.size(-1)]
+    ran = 0
+    iterator = iter(loader)
+    bf16 = device == "cuda"
+    while ran < steps:
+        try:
+            mel, wave = next(iterator)
+        except StopIteration:
+            iterator = iter(loader)
+            mel, wave = next(iterator)
+        mel = mel.to(device, non_blocking=bf16)
+        wave = wave.to(device, non_blocking=bf16)
+        with autocast_bf16(bf16):
+            fake = generator(mel)[..., : wave.size(-1)]
+        fake = fake.float()
+        wave = wave.float()
         opt_d.zero_grad(set_to_none=True)
-        real_scores = discriminator(wave)
-        fake_scores = discriminator(fake.detach())
+        real_scores, _real_features = discriminator(wave, return_features=True)
+        fake_scores, _fake_features = discriminator(fake.detach(), return_features=True)
         loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(torch.mean(score**2) for score in fake_scores)
         loss_d.backward()
         opt_d.step()
         opt_g.zero_grad(set_to_none=True)
-        fake_scores = discriminator(fake)
-        loss_g = sum(torch.mean((score - 1) ** 2) for score in fake_scores) + 45.0 * F.l1_loss(fake, wave)
+        fake_scores, fake_features = discriminator(fake, return_features=True)
+        _real_scores, real_features = discriminator(wave, return_features=True)
+        mel_loss = F.l1_loss(torch_logmel(fake), torch_logmel(wave))
+        loss_g = (
+            sum(torch.mean((score - 1) ** 2) for score in fake_scores)
+            + feature_matching_loss(real_features, fake_features)
+            + 45.0 * mel_loss
+        )
         loss_g.backward()
         opt_g.step()
-        last = float(loss_g.detach())
-    elapsed = time.perf_counter() - began
-    sec = elapsed / max(1, steps)
+        last = loss_g.detach()
+        ran += 1
+        if ran % 500 == 0:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            torch.save(
+                {
+                    "generator": raw_generator.state_dict(),
+                    "discriminator": raw_discriminator.state_dict(),
+                    "opt_g": opt_g.state_dict(),
+                    "opt_d": opt_d.state_dict(),
+                    "step": start + ran,
+                },
+                checkpoint,
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "generator": generator.state_dict(),
-            "discriminator": discriminator.state_dict(),
-            "step": start + steps,
+            "generator": raw_generator.state_dict(),
+            "discriminator": raw_discriminator.state_dict(),
+            "opt_g": opt_g.state_dict(),
+            "opt_d": opt_d.state_dict(),
+            "step": start + ran,
         },
         checkpoint,
     )
-    spent = float(ledger.get("spent_usd", 0.0)) + cost_usd(steps, sec)
+    wall = time.time() - began
+    billed = billed_usd(wall)
+    spent = spent_before + billed
     ledger = load_ledger(ledger_path)
     ledger["spent_usd"] = spent
-    ledger["vocoder"] = {"steps_done": start + steps, "sec_per_step": sec, "from_scratch": True, "batch": 16}
+    ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) + billed
+    ledger["vocoder"] = {
+        "steps_done": start + ran,
+        "sec_per_step": VOCODER_SEC_PER_STEP,
+        "gpu_wall_sec": wall,
+        "billed_usd": billed,
+        "from_scratch": True,
+        "batch": 16,
+    }
+    ledger.setdefault("chunks", []).append(
+        {"stage": "vocoder", "steps_done": start + ran, "gpu_wall_sec": wall, "billed_usd": billed, "spent_usd": spent}
+    )
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
     return {
-        "steps_done": start + steps,
+        "steps_done": start + ran,
+        "steps_ran": ran,
         "device": device,
-        "loss_last": last,
-        "sec_per_step": sec,
+        "loss_last": None if last is None else float(last.cpu()),
+        "gpu_wall_sec": wall,
+        "billed_usd": billed,
         "spent_usd": spent,
-        "batch_documented": 16,
+        "batch": 16,
+        "segment": 16384,
         "max_steps": VOCODER_MAX_STEPS,
         "from_scratch": True,
-        "items": len(items),
+        "items": len(paths),
+        "compile": "reduce-overhead" if device == "cuda" else None,
     }
