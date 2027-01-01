@@ -51,7 +51,7 @@ MTG-Jamendoのメタデータ`raw.tsv`を直接検索したところ、「phonk�
 2027-01-01 15:13 JST に差し替えた段階。詳細は [architecture.md](../architecture.md)。伴奏のパターンモデルと歌唱モデルは別モデルである。段階 1、2、5 は主に伴奏のパターンモデル、段階 3〜4 は歌唱モデルを学習する。既定のスタイルは明るい J-POP 寄りのモンタージェム（参照は Montagem Natsu の特徴だけ）。暗い Phonk はスタイル条件トークンとして残す。調査本文が勧めた「自作 Phonk を明るい伴奏に置き換える」案は採らない。
 
 1. **ループの骨格**：CC0 の Phonk ドラムループと Brazilian funk ループを最初の骨格にする。FMA HoliznaCC0 の Phonk アルバム、Signature Sounds Trap Vault Drum Loops、Freesound の Brazilian Funk Drum Loop と Dark cowbell melody loop。Freesound は学習前に投稿者の生成 AI 設定を確認する。出典は [samples.md](samples.md)。
-2. **譜割り**：PDMX はリズムと譜割りの参照に限る。`license_conflict` がなく重複を除いた全体で事前学習し、自作の J-POP 調の楽譜で微調整する。個別に投稿者オリジナルと確認した曲だけを足す。J-POP 候補サブセットは非商用の実験だけに使う。調査は [pdmx-jpop.md](pdmx-jpop.md)。
+2. **譜割り**：PDMX はリズムと譜割りの参照に限る。`license_conflict` がなく重複を除いた全体で事前学習する。自作の J-POP 調の楽譜で微調整するかどうかは、つくよみちゃんのみのモデルを評価してから決める。個別に投稿者オリジナルと確認した曲だけを足す。J-POP 候補サブセットは非商用の実験だけに使う。調査は [pdmx-jpop.md](pdmx-jpop.md)。
 3. **声の基礎**：Lem と話し声を使う。MIDI ノートに加え、ビブラートやしゃくりを残すため、12平均律からのずれを連続F0として持たせる。
 4. **歌詞とメロディの対応**：商用利用できる楽譜を [つくよみちゃん UTAU 音源](https://tyc.rei-yumesaki.net/material/utau/) でレンダリングする。音源も公式の歌 UST／カラオケも商用利用できる。使うメロディは、自作の楽譜、矛盾がなく投稿者オリジナルと確認した PDMX の曲、公式のつくよみちゃん UST に限る。他人のカバー動画は使わない。モデルは UTAU のやや機械的な音色を拾う。これはボーカロイド系 Phonk の方向に合う。非商用の実験なら、きりたん、おふとんP、GTSinger日本語版、No.7 の音声、RWC を追加できる。ただし別モデルとして分ける。
 5. **自作伴奏**：自作の Phonk 伴奏を足す。明るい J-POP 寄りのモンタージェム伴奏（ギターのストローク、ドラム、ベース）も含める。スタイル条件トークンで分ける。MIDI、ステム、BPM、キーも一緒に保存する。
