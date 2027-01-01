@@ -527,6 +527,20 @@ class RoundFourTest(unittest.TestCase):
             self.assertIn("bpm-mismatch", check_pair(request, plan), request)
         self.assertIn("key-mismatch", check_pair("Cマイナーのインスト", plan))
 
+    def test_short_and_full_width_spellings_are_checked(self):
+        from pipeline.llm.filters import check_pair
+        from pipeline.llm.plans import make_plan
+
+        plan = make_plan("140BPMのAマイナーのインスト、ボーカルなし")
+        self.assertEqual((plan["bpm"], plan["key"], plan["mode"]), (140, "A", "minor"))
+        for request in ("キーはAm、BPM140のインスト", "Amのインスト", "ＢＰＭ１４０でキーをAにしたインスト", "DMで送るBPM=140のインスト"):
+            self.assertEqual(check_pair(request, plan), [], request)
+        for request in ("キーはCm、インスト", "キーはC#mでインスト", "Cmのインスト", "キーをCにしたインスト"):
+            self.assertIn("key-mismatch", check_pair(request, plan), request)
+        for request in ("ＢＰＭ１２０のインスト", "BPM=120のインスト"):
+            self.assertIn("bpm-mismatch", check_pair(request, plan), request)
+        self.assertIn("mode-mismatch", check_pair("Amのインスト", {**plan, "mode": "major"}))
+
     def test_sharp_and_flat_spellings_are_read_as_keys(self):
         from pipeline.llm.plans import normalize_key_token
 

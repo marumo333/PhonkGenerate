@@ -7,7 +7,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from pipeline.llm.plans import normalize_key_token, stated_bpms
+from pipeline.llm.plans import normalize_key_token, stated_bpms, stated_modes
 from pipeline.song_plan import validate_plan
 
 _DATA = Path(__file__).resolve().parent
@@ -121,9 +121,7 @@ def check_pair(request: str, plan: dict, *, seen_requests: list[str] | None = No
     key = normalize_key_token(request)
     if key is not None and key != plan["key"]:
         reasons.append("key-mismatch")
-    if "マイナー" in request and plan["mode"] != "minor":
-        reasons.append("mode-mismatch")
-    if "メジャー" in request and plan["mode"] != "major":
+    if stated_modes(request) - {plan["mode"]}:
         reasons.append("mode-mismatch")
     wants_instrumental = any(word in request for word in ("ボーカルなし", "インスト", "歌声なし"))
     if wants_instrumental and plan["vocal"]:

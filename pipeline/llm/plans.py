@@ -52,18 +52,36 @@ VERSE_LINES = {
 
 
 _KEY_NAME = "(?:" + "|".join(sorted(map(re.escape, [*FLAT_TO_SHARP, *KEYS]), key=len, reverse=True)) + ")"
+# Am や C#m の m は短調。
+_SHORT_MINOR = re.compile(rf"(?<![A-Za-z])({_KEY_NAME})m(?![A-Za-z])")
 _KEY_PATTERNS = (
-    re.compile(rf"キー\s*(?:は|が|:|：)?\s*(?<![A-Za-z])({_KEY_NAME})(?![A-Za-z#♭])"),
+    re.compile(rf"キー\s*(?:は|が|を|の|:|=)?\s*(?<![A-Za-z])({_KEY_NAME})(?=m(?![A-Za-z])|(?![A-Za-z#♭]))"),
     re.compile(rf"(?<![A-Za-z])({_KEY_NAME})\s*(?:マイナー|メジャー|minor(?![a-z])|major(?![a-z]))"),
+    _SHORT_MINOR,
 )
+
+
+def _plain(text: str) -> str:
+    """全角の英数と記号、読みで書いたシャープとフラットを、半角の記号に揃える。"""
+    text = unicodedata.normalize("NFKC", text).replace("♯", "#")
+    text = re.sub(r"(?<=[A-G])\s*(?:シャープ|sharp)", "#", text)
+    return re.sub(r"(?<=[A-G])\s*(?:フラット|flat)", "b", text)
+
+
+def stated_modes(text: str) -> set[str]:
+    """文に書いた旋法。"""
+    text = _plain(text)
+    modes = set()
+    if "マイナー" in text or _SHORT_MINOR.search(text):
+        modes.add("minor")
+    if "メジャー" in text:
+        modes.add("major")
+    return modes
 
 
 def normalize_key_token(text: str) -> str | None:
     """キーの指定だけを拾う。BPM や単語の中の A〜G は拾わない。"""
-    # 全角の記号や読みで書いたシャープとフラットも同じに読む。
-    text = unicodedata.normalize("NFKC", text).replace("♯", "#")
-    text = re.sub(r"(?<=[A-G])\s*(?:シャープ|sharp)", "#", text)
-    text = re.sub(r"(?<=[A-G])\s*(?:フラット|flat)", "b", text)
+    text = _plain(text)
     for pattern in _KEY_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -72,12 +90,12 @@ def normalize_key_token(text: str) -> str | None:
     return None
 
 
-_BPM_PATTERN = re.compile(r"(\d{2,3})\s*BPM|(?:BPM|テンポ)\s*(?:は|が|を|:|：)?\s*(\d{2,3})", re.IGNORECASE)
+_BPM_PATTERN = re.compile(r"(\d{2,3})\s*BPM|(?:BPM|テンポ)\s*(?:は|が|を|の|:|=)?\s*(\d{2,3})", re.IGNORECASE)
 
 
 def stated_bpms(text: str) -> list[int]:
     """文に書いた BPM。"""
-    return [int(match.group(1) or match.group(2)) for match in _BPM_PATTERN.finditer(text)]
+    return [int(match.group(1) or match.group(2)) for match in _BPM_PATTERN.finditer(_plain(text))]
 
 
 def _bpm_from_prompt(prompt: str, rng: random.Random) -> int:
@@ -165,7 +183,7 @@ def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
     mode = "minor" if dark or "マイナー" in prompt or "切ない" in prompt and "明るい" not in prompt else "major"
     if "メジャー" in prompt or "明るい" in prompt:
         mode = "major" if "マイナー" not in prompt else mode
-    if "マイナー" in prompt:
+    if "minor" in stated_modes(prompt):
         mode = "minor"
     key = normalize_key_token(prompt) or rng.choice(KEYS)
     bpm = _bpm_from_prompt(prompt, rng)
