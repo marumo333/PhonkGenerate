@@ -61,7 +61,7 @@ class CurriculumFlowTest(unittest.TestCase):
             max_chunks=1,
         )
         self.assertEqual([item[1] for item in seen if item[0] == "train"], [1, 2, 3, 4, 5])
-        self.assertIn(("vocoder", True), seen)
+        self.assertEqual(seen[0], ("vocoder", True))
         self.assertTrue(report["dry_run"])
 
     def test_cap_stops_the_curriculum(self):

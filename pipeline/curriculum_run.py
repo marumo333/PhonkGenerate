@@ -15,8 +15,18 @@ def next_action(*, stage: int, decision: str, spent_usd: float) -> str:
 def run_curriculum(*, prepare, train_stage, evaluate, train_vocoder, evaluate_vocoder, dry_run: bool, max_chunks: int) -> dict:
     prepared = prepare(dry_run)
     history = []
-    stage = 1
+    # 歌声の判定はボコーダが要る。段階 3 の前にボコーダを学習する。
+    vocoder_decision = "continue"
+    vocoder_chunks = []
     spent = 0.0
+    while vocoder_decision == "continue" and len(vocoder_chunks) < max_chunks:
+        vocoder_chunks.append(train_vocoder(dry_run))
+        evaluated = evaluate_vocoder(dry_run)
+        vocoder_decision = evaluated.get("decision", "stop")
+        spent = float(evaluated.get("spent_usd") or spent)
+        if spent >= CAP_USD:
+            vocoder_decision = "stop"
+    stage = 1
     while stage <= 5:
         decision = "continue"
         chunks = 0
@@ -36,15 +46,6 @@ def run_curriculum(*, prepare, train_stage, evaluate, train_vocoder, evaluate_vo
         else:
             if stage <= 5 and decision != "advance":
                 return {"prepared": prepared, "history": history, "stopped": "chunk-limit", "stage": stage, "dry_run": dry_run}
-    vocoder_decision = "continue"
-    vocoder_chunks = []
-    while vocoder_decision == "continue" and len(vocoder_chunks) < max_chunks:
-        vocoder_chunks.append(train_vocoder(dry_run))
-        evaluated = evaluate_vocoder(dry_run)
-        vocoder_decision = evaluated.get("decision", "stop")
-        spent = float(evaluated.get("spent_usd") or spent)
-        if spent >= CAP_USD:
-            vocoder_decision = "stop"
     return {
         "prepared": prepared,
         "history": history,
