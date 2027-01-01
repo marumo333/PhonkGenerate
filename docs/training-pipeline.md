@@ -11,13 +11,13 @@
 - `python3 -m pipeline smoke-stage1` は、自作の短いループで学習と再開を確かめる。
 - `python3 -m pipeline download-lem-meta --root data` は、Lem の LICENSE と RIGHTS.md だけを取る。
 
-FMA の HoliznaCC0 アルバム 5 曲は、直リンクで取れる。曲は CC0。ドラムだけのループではない。2027-01-01 に取り直した長さは、235.032、242.736、192.432、169.488、145.560 秒。合計 985.248 秒。この環境に Freesound の鍵は無く、Signature Sounds も取れなかった。同じ 5 曲で CPU 8 ステップ学習し、損失は 0.696 から 0.594。煙試験であり、段階 1 の合格測定ではない。
+FMA の HoliznaCC0 アルバム 5 曲は、直リンクで取れる。曲は CC0。ドラムだけのループではない。2027-01-01 に取り直した長さは、235.032、242.736、192.432、169.488、145.560 秒。合計 985.248 秒。同じ 5 曲で CPU 8 ステップ学習し、損失は 0.696 から 0.594。煙試験であり、段階 1 の合格測定ではない。
 
 ## Freesound
 
-APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自分の鍵を置く。鍵が無いときは、対象の 2 件を台帳に `blocked` と書き、学習には使わない。
+APIv2 は鍵が要る。鍵は環境変数 `FREESOUND_API_KEY` からだけ読む。リクエストには `Authorization: Token <key>` を付ける。鍵を URL、ログ、台帳に出さない。Modal では Secret 名 `freesound` の同じキーを読む。鍵が無いときは、対象の 2 件を台帳に `blocked` と書き、学習には使わない。
 
-鍵があるときは、各音のライセンスと `gen_ai_preference` を読む。
+鍵があるときは、各音のライセンスと `gen_ai_preference` を読む。台帳には id、username、license、`gen_ai_preference` を書く。
 
 | 設定 | 扱い |
 |---|---|
@@ -27,7 +27,9 @@ APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自�
 | `no-gen-ai` | 取らない |
 | 設定が無い、または知らない値 | 取らない |
 
-原音の WAV は OAuth2 が要る。API キーだけで取れるのは HQ プレビュー（mp3）である。台帳には `quality: preview-hq-mp3` と書く。
+原音の WAV は OAuth2 が要る。コールバック URL はまだ登録していない。原音の取得はフラグの奥に置き、いまは取らない。API キーだけで取れるのは HQ プレビュー（mp3）である。プレビューは 44.1 kHz の WAV に直して置く。台帳には `quality: preview-hq-mp3` と書く。
+
+検索と取得は、1 分 60 回の制限に合わせて待ち、429 と 5xx はやり直す。
 
 対象は、文書に既にある 2 件だけにする。
 
@@ -79,10 +81,9 @@ modal run pipeline/modal_app.py --action prepare-stage1
 modal run pipeline/modal_app.py --action stage1-train --steps 20
 ```
 
-Freesound も取るときは、実行する側の環境に鍵を置く。
+Freesound も取るときは、Modal の Secret `freesound` に `FREESOUND_API_KEY` を置く。手元で取るときだけ、環境変数に置く。
 
 ```bash
-export FREESOUND_API_KEY=自分の鍵
 modal run pipeline/modal_app.py --action prepare-stage1
 modal run pipeline/modal_app.py --action stage1-train --steps 20
 ```

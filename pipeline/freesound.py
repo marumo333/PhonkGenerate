@@ -1,12 +1,15 @@
-"""Freesound APIv2。鍵は環境変数 FREESOUND_API_KEY から読む。
+"""Freesound APIv2。鍵は環境変数 FREESOUND_API_KEY からだけ読む。
 
-原音の取得は OAuth2 が要る。API キーだけで取れるのはプレビュー。
+認証は Authorization: Token。鍵を URL、ログ、例外文に出さない。
+原音の取得は OAuth2 が要る。いまはフラグの奥に置き、プレビューだけ取る。
 生成 AI の設定が無い音、または学習を拒む設定の音は、商用の学習に入れない。
 """
 from __future__ import annotations
 
 import json
 import os
+import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +19,9 @@ API = "https://freesound.org/apiv2"
 COMMERCIAL_GEN_AI = {"no-additional-preferences", "open-source-models"}
 NONCOMMERCIAL_GEN_AI = {"noncommercial-open-source-models"}
 REJECT_GEN_AI = {"no-gen-ai"}
+RETRY_STATUS = {429, 500, 502, 503, 504}
+FIELDS = "id,name,license,gen_ai_preference,previews,duration,username"
+CC0_FILTER = 'license:"Creative Commons 0"'
 
 
 def api_key() -> str | None:
@@ -43,20 +49,92 @@ def decide_gen_ai(preference: str | None) -> tuple[str, str | None]:
     return "unverified", f"知らない生成 AI の設定: {preference}"
 
 
-def fetch_sound(sound_id: int, key: str) -> dict:
-    query = urllib.parse.urlencode(
-        {
-            "fields": "id,name,license,gen_ai_preference,previews,duration,username",
-            "token": key,
-        }
-    )
-    url = f"{API}/sounds/{sound_id}/?{query}"
-    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        raise RuntimeError(f"Freesound API {sound_id}: HTTP {error.code}") from error
+class FreesoundClient:
+    """Token 認証。1 分 60 回の制限に合わせ、失敗はやり直す。"""
+
+    def __init__(
+        self,
+        *,
+        min_interval_sec: float = 1.0,
+        retries: int = 4,
+        sleeper=time.sleep,
+        clock=time.monotonic,
+    ):
+        self.min_interval_sec = min_interval_sec
+        self.retries = retries
+        self.sleeper = sleeper
+        self.clock = clock
+        self._last = None
+
+    def _headers(self) -> dict[str, str]:
+        key = api_key()
+        if key is None:
+            raise RuntimeError("FREESOUND_API_KEY が無い")
+        return {"Authorization": f"Token {key}", "User-Agent": "PhonkGenerate-JP/0.1"}
+
+    def _wait(self) -> None:
+        now = self.clock()
+        if self._last is not None:
+            gap = self.min_interval_sec - (now - self._last)
+            if gap > 0:
+                self.sleeper(gap)
+                now = self.clock()
+        self._last = now
+
+    def get_bytes(self, url: str, *, timeout: int = 60) -> bytes:
+        last_code = None
+        for attempt in range(self.retries):
+            self._wait()
+            request = urllib.request.Request(url, headers=self._headers())
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    return response.read()
+            except urllib.error.HTTPError as error:
+                last_code = error.code
+                if error.code in RETRY_STATUS and attempt + 1 < self.retries:
+                    self.sleeper(min(8.0, 2.0**attempt))
+                    continue
+                raise RuntimeError(f"Freesound API: HTTP {error.code}") from None
+            except urllib.error.URLError:
+                if attempt + 1 < self.retries:
+                    self.sleeper(min(8.0, 2.0**attempt))
+                    continue
+                raise RuntimeError("Freesound API: 接続できない") from None
+        raise RuntimeError(f"Freesound API: HTTP {last_code}")
+
+    def get_json(self, url: str) -> dict:
+        return json.loads(self.get_bytes(url).decode("utf-8"))
+
+    def search_cc0(self, query: str, *, page_size: int = 15) -> list[dict]:
+        params = urllib.parse.urlencode(
+            {
+                "query": query,
+                "filter": CC0_FILTER,
+                "fields": FIELDS,
+                "page_size": page_size,
+            }
+        )
+        payload = self.get_json(f"{API}/search/?{params}")
+        results = payload.get("results") or []
+        kept = []
+        for sound in results:
+            if license_id(str(sound.get("license", ""))) != "CC0-1.0":
+                continue
+            kept.append(sound)
+        return kept
+
+    def fetch_sound(self, sound_id: int) -> dict:
+        params = urllib.parse.urlencode({"fields": FIELDS})
+        return self.get_json(f"{API}/sounds/{sound_id}/?{params}")
+
+
+_CLIENT = FreesoundClient()
+
+
+def fetch_sound(sound_id: int, key: str | None = None) -> dict:
+    if key is not None and api_key() is None:
+        raise RuntimeError("FREESOUND_API_KEY が無い")
+    return _CLIENT.fetch_sound(sound_id)
 
 
 def preview_url(sound: dict) -> str:
@@ -69,6 +147,30 @@ def preview_url(sound: dict) -> str:
 
 def download_preview(url: str, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        dest.write_bytes(response.read())
+    dest.write_bytes(_CLIENT.get_bytes(url, timeout=120))
+
+
+def preview_to_wav(src: Path, dest: Path, sample_rate: int = 44100) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(src),
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            str(dest),
+        ]
+    )
+
+
+def download_original(sound_id: int, enabled: bool = False) -> None:
+    """原音は OAuth2。コールバック URL が未登録なので、フラグを立ててもまだ取らない。"""
+    if not enabled:
+        raise RuntimeError("原音の取得は OAuth2 が要る。フラグが立っていない")
+    raise RuntimeError(f"原音 {sound_id} の OAuth2 取得はまだ入れていない")

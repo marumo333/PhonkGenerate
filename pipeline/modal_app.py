@@ -4,6 +4,8 @@
 
     modal run pipeline/modal_app.py --action stage1-smoke
 
+Freesound を取る prepare-stage1 は、Modal Secret `freesound` を読む。
+
 本学習の A100 ジョブは、費用の試行と planned_steps が決まるまで起動しない。
 """
 from __future__ import annotations
@@ -23,6 +25,8 @@ image = (
 commercial = modal.Volume.from_name("phonkgenerate-commercial", create_if_missing=True)
 # 非商用の Volume。段階 1 では使わない。PDMX の J-POP 候補を置くときに使う。
 noncommercial = modal.Volume.from_name("phonkgenerate-noncommercial", create_if_missing=True)
+# 利用者が Modal に作る。中のキー名は FREESOUND_API_KEY。
+freesound_secret = modal.Secret.from_name("freesound")
 
 
 @app.function(
@@ -31,14 +35,11 @@ noncommercial = modal.Volume.from_name("phonkgenerate-noncommercial", create_if_
     memory=16384,
     timeout=1800,
     volumes={"/data": commercial},
+    secrets=[freesound_secret],
 )
-def prepare_stage1(freesound_api_key: str = "") -> dict:
-    import os
-
+def prepare_stage1() -> dict:
     from pipeline.download import download_stage1
 
-    if freesound_api_key:
-        os.environ["FREESOUND_API_KEY"] = freesound_api_key
     manifest = download_stage1(Path("/data"))
     commercial.commit()
     downloaded = [
@@ -97,9 +98,7 @@ def stage1_train(steps: int = 20) -> dict:
 @app.local_entrypoint()
 def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
-        import os
-
-        print(prepare_stage1.remote(os.environ.get("FREESOUND_API_KEY", "")))
+        print(prepare_stage1.remote())
     elif action == "stage1-smoke":
         print(stage1_smoke.remote())
     elif action == "stage1-train":

@@ -11,6 +11,7 @@ from pipeline.freesound import (
     download_preview,
     fetch_sound,
     license_id,
+    preview_to_wav,
     preview_url,
 )
 from pipeline.manifest import load_manifest, save_manifest, sha256_file, upsert
@@ -111,6 +112,8 @@ def _download_freesound(root: Path, manifest: dict) -> None:
             "id": sound["id"],
             "source_url": sound["url"],
             "license": sound["license"],
+            "username": None,
+            "gen_ai_preference": None,
             "stage": 1,
         }
         if key is None:
@@ -128,39 +131,47 @@ def _download_freesound(root: Path, manifest: dict) -> None:
         meta = fetch_sound(int(sound["sound_id"]), key)
         mapped = license_id(str(meta.get("license", "")))
         preference = meta.get("gen_ai_preference")
+        username = meta.get("username")
         decision, reason = decide_gen_ai(preference if isinstance(preference, str) else None)
+        recorded = {
+            **base,
+            "username": username,
+            "gen_ai_preference": preference,
+            "license": mapped or str(meta.get("license")),
+        }
         if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
             upsert(
                 manifest,
                 {
-                    **base,
-                    "license": mapped or str(meta.get("license")),
+                    **recorded,
                     "sha256": None,
                     "split": NONCOMMERCIAL,
                     "status": "blocked",
-                    "gen_ai_preference": preference,
                     "reason": reason or "CC0 ではない",
                 },
             )
             continue
         split = COMMERCIAL if decision == "commercial" else NONCOMMERCIAL
         dest_dir = raw if split == COMMERCIAL else noncommercial_raw
-        dest = dest_dir / f"{sound['id']}.mp3"
+        preview = dest_dir / f"{sound['id']}.mp3"
+        dest = dest_dir / f"{sound['id']}.wav"
         if not dest.exists():
-            download_preview(preview_url(meta), dest)
+            if not preview.exists():
+                download_preview(preview_url(meta), preview)
+            preview_to_wav(preview, dest)
         upsert(
             manifest,
             {
-                **base,
+                **recorded,
                 "license": "CC0-1.0",
                 "sha256": sha256_file(dest),
                 "path": str(dest.relative_to(root)),
                 "split": split,
                 "status": "downloaded",
-                "gen_ai_preference": preference,
                 "quality": "preview-hq-mp3",
+                "sample_rate": 44100,
                 "duration_sec": duration_seconds(dest),
-                "note": "原音の WAV は OAuth2 が要る。API キーで取れる HQ プレビューを置いた。",
+                "note": "原音の WAV は OAuth2 が要る。API キーで取れる HQ プレビューを 44.1 kHz の WAV にした。",
             },
         )
 
