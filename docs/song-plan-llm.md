@@ -1,6 +1,6 @@
 # 曲プラン LLM
 
-2027-01-02 の決定。日本語の依頼から、`pipeline/song_plan_schema.json` に合う曲プラン JSON を出す。作り方は LoRA。土台は A/B で選ぶ。本番の生成と学習は、費用見積もりを見てから利用者が開始する。
+2027-01-02 の決定。日本語の依頼から、`pipeline/song_plan_schema.json` に合う曲プラン JSON を出す。作り方は LoRA。土台は A/B で選ぶ。本番の生成と学習は、費用の見積もりを示し、利用者の了承を得てから始める。
 
 ## コード名
 
@@ -20,18 +20,18 @@
 
 | 役割 | モデル | ライセンス | 確認 |
 |---|---|---|---|
-| 教師 | DeepSeek V4.1 Flash。MIT の重みを Modal で動かす。公式 API は規約を確かめてから | 重みは MIT | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。生成の仕組みはまだ無い |
+| 教師 | DeepSeek V4.1 Flash。MIT の重みを Modal で動かす。公式 API は規約を確かめてから | 重みは MIT | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。版名が DeepSeek V4.1 Flash のものだけを受ける。生成の仕組みはまだ無い |
 | LoRA 候補 A | `llm-jp/llm-jp-3-980m-instruct3` | Apache 2.0 | モデルカード |
 | LoRA 候補 B | `sbintuitions/sarashina2.2-0.5b-instruct-v0.1` | MIT | モデルカード |
 | 基準 C | 980m をそのまま few-shot | Apache 2.0 | 学習しない |
 
 PEFT は Hugging Face のライブラリで、ライセンスは Apache 2.0。出典は https://github.com/huggingface/peft/blob/main/LICENSE 。vLLM と outlines は使わない。端末の推論は Apple の MLX。
 
-教師の出力を学習に使う。DeepSeek の重みは MIT。出所は、生成を呼び出した側が残す実行記録（モデル名、経路、JSONL の sha256）で確かめ、マニフェストに残す。Claude、Gemini、Grok の出力は学習データに使わない。
+教師の出力を学習に使う。DeepSeek の重みは MIT。出所は、生成を呼び出した側が残す実行記録（モデル名、経路、JSONL の sha256）で確かめ、マニフェストに残す。公式 API の経路は、規約を確かめた日と URL を実行記録に書く。Claude、Gemini、Grok の出力は学習データに使わない。
 
 ## 費用
 
-この作業の上限は 15 ドル。投影が 12 ドルに達したら次を始めない。音声の 85 ドル上限とは別。見積もりの計算は `pipeline/llm/estimate.py`。tokens/s は未測定の仮定。
+この作業の上限は 15 ドル。投影が 12 ドルに達したら次を始めない。音声の 85 ドル上限とは別。見積もりの計算は `pipeline/llm/estimate.py`。tokens/s は未測定の仮定。見積もりに教師の生成費は含まない。手段が決まったら足し、了承のときに示す。
 
 ## 入口
 
@@ -51,6 +51,6 @@ modal run --detach pipeline/modal_app.py --action llm-eval
 
 Modal の像は `add_local_python_source("pipeline")` で `.py` だけを載せる。実行時に読む `pipeline/song_plan_schema.json`、`pipeline/llm/testset_box30.json`、`pipeline/llm/testset_extra70.json`、`pipeline/llm/ng_words.json`、`pipeline/llm/blocklist_ngrams.json` は `add_local_file` で `/root/pipeline/...` に載せる。Lean の証明は手元の検査で使い、コンテナは読まない。
 
-本番の学習は A と B を LoRA で 800 ステップ回す。同じプランの依頼は、学習と検証のどちらか一方に入れる。検証の損失が 4 回続けて下がらなければ止め、最良の重みを残す。C は学習せず、学習データの 3 対を例として前に置いて生成する。評価は 3 つとも、モデルが生成した JSON を採点する。
+本番の学習は A と B を LoRA で 800 ステップ回す。同じプランの依頼は、学習と検証のどちらか一方に入れる。検証の損失が 4 回続けて下がらなければ止め、最良の重みを残す。C は学習せず、学習データの 3 対を例として前に置いて生成する。評価は 3 つとも、モデルが生成した JSON を採点する。Modal の評価は bf16 で、途中の確認に使う。
 
-Mac では `scripts/mac_mlx_eval.sh`。4bit に変換したモデルを `pipeline/llm/mac_eval.py` で 100 件評価する。
+土台は、Mac で 4bit にした 3 候補を、学習に使っていない同じ 100 件で比べて決める。基準 C には、学習データの例を 3 つ渡す。入口は `scripts/mac_mlx_eval.sh` で、`pipeline/llm/mac_eval.py` が採点する。

@@ -2,22 +2,26 @@
 
 日本語の歌詞で Phonk を作れる OSS。
 
-目指すのは、日本語歌詞の歌声が入った Phonk を、手元の Mac で生成できるオリジナルの音楽モデルです。モデルの重みはまだありません。判断の規則、成功の測り方、実験の記録は次の文書にあります。
+目指すのは、日本語歌詞の歌声が入った Phonk を、手元の Mac で生成できるオリジナルの音楽モデルです。日本語は必須で、英語の歌は目標にしません。公開先は Hugging Face の `marumo333/PhonkGenerate-JP` で、商用利用できる形にします。条件は [docs/rights.md](docs/rights.md) にあります。モデルの重みはまだありません。判断の規則、成功の測り方、実験の記録は次の文書にあります。
 
 | 文書 | 内容 |
 |---|---|
 | [docs/design-principles.md](docs/design-principles.md) | 判断に使う原則 |
 | [docs/rights.md](docs/rights.md) | 公開するモデルと音源の権利条件 |
+| [docs/model-card.md](docs/model-card.md) | Hugging Face のモデルカードの下書き |
 | [docs/project-goals.md](docs/project-goals.md) | プロジェクト全体と各部の成功の測り方 |
 | [docs/empirical-research.md](docs/empirical-research.md) | 案を測って残す研究ログ |
 | [docs/architecture.md](docs/architecture.md) | 決まっている構成と未決定事項 |
 | [docs/research/datasets.md](docs/research/datasets.md) | 日本語歌声と Phonk 学習データの調査 |
-| [docs/operations.md](docs/operations.md) | `main` への入れ方と検査 |
+| [docs/operations.md](docs/operations.md) | 進め方、`main` への入れ方、検査 |
+| [docs/training-plan.md](docs/training-plan.md) | 学習の GPU、費用、合格線 |
+| [docs/song-plan-llm.md](docs/song-plan-llm.md) | 曲プラン LLM の候補、費用、入口 |
+| [docs/llm-teacher-brief.md](docs/llm-teacher-brief.md) | 曲プラン LLM の教師モデルへの指示 |
 | [docs/training-pipeline.md](docs/training-pipeline.md) | 学習パイプラインの動かし方 |
 | [docs/formal-verification.md](docs/formal-verification.md) | Lean 4 で確かめる手続きの不変条件 |
 | [docs/evaluation.md](docs/evaluation.md) | 生成曲の評価に使う道具。曲プランの意図検査も含む |
 
-エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
+エージェント向けに、原則、目標、研究ログ、運用を [.cursor/skills/](.cursor/skills/) からも辿れます。
 
 いま `main` で動くのは、楽譜（JSON）から WAV を作るツールです。音楽生成モデルは使いません。声は話し声で、メロディは歌えません。このツールの設計は [design.md](design.md) にあります。楽譜ツールと自前モデルをどう並べるかは未決定です。
 
@@ -76,7 +80,7 @@ git submodule update --init --recursive
 ./scripts/check.sh
 ```
 
-push の前にも同じ検査を走らせる場合だけ、次を実行します。
+push の前に、必ずこの検査を通します。次を一度実行すると、push のたびに自動で走ります。
 
 ```bash
 ./scripts/install-hooks.sh

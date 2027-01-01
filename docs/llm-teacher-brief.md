@@ -1,6 +1,6 @@
 # 曲プラン教師への指示
 
-この文書は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。MIT の重みを Modal で自分で動かす。公式 API を使うなら、出力を学習に使ってよいことを、先に規約で確かめる。
+この文書は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。MIT の重みを Modal で自分で動かす。教師は DeepSeek V4.1 Flash の版名だけを受ける。公式 API を使うなら、出力を学習に使ってよいことを、先に規約で確かめる。
 
 Claude、Gemini、Grok の出力は、LLM の学習データに使わない。各社の規約に触れる。コーディング用のエージェントに歌詞や依頼文を書かせて、教師データにしない。
 
@@ -55,7 +55,7 @@ python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20
 {"model":"deepseek-ai/<使った版>","route":"modal-self-host","sha256":"<JSONL の sha256>"}
 ```
 
-`route` は `modal-self-host` か `deepseek-official-api`。実行記録が無いか、sha256 が合わないファイルは取り込まない。
+`route` は `modal-self-host` か `deepseek-official-api`。公式 API の経路は、規約を確かめた日と URL も実行記録に書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。
 
 3. 取り込む。乾式で教師データを使うときは次。
 
