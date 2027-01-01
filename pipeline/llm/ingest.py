@@ -1,6 +1,7 @@
 """教師が書いた JSONL を検査し、学習セットと評価セットに分ける。
 
-既定の教師は DeepSeek V4.1 Flash。Modal 上の LLM-jp 生成は既定では走らせない。
+教師は DeepSeek V4.1 Flash。出所は行の中の自己申告ではなく、生成を呼び出した側が
+残す実行記録 `<ファイル名>.run.json` で確かめる。Claude、Gemini、Grok の出力は使わない。
 """
 from __future__ import annotations
 
@@ -9,11 +10,32 @@ from pathlib import Path
 
 from pipeline.llm.dataset import eval_prompts, load_eval_items
 from pipeline.llm.filters import filter_rows
+from pipeline.manifest import sha256_file
 
-TEACHER_MODEL = "deepseek-v41-flash-1017 via Grok Build"
+TEACHER_MODEL_PREFIXES = ("deepseek-ai/", "deepseek-")
 TEACHER_LICENSE = "MIT"
-TEACHER_TERMS = "Cursor ToS 2026-09-03 §1.5(v): no training of models competitive with the Service"
+TEACHER_ROUTES = ("modal-self-host", "deepseek-official-api")
 REQUEST_STYLES = {"casual", "vague", "detailed"}
+
+
+def run_record_path(path: Path) -> Path:
+    return path.with_name(path.name + ".run.json")
+
+
+def check_run_record(path: Path) -> dict:
+    """生成の実行記録を読む。無いか、中身と合わなければ取り込まない。"""
+    record_path = run_record_path(path)
+    if not record_path.is_file():
+        raise RuntimeError(f"教師の実行記録が無い: {record_path.name}")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    model = str(record.get("model") or "")
+    if not model.lower().startswith(TEACHER_MODEL_PREFIXES):
+        raise RuntimeError(f"教師のモデルが DeepSeek ではない: {record_path.name}")
+    if record.get("route") not in TEACHER_ROUTES:
+        raise RuntimeError(f"教師の実行経路が分からない: {record_path.name}")
+    if record.get("sha256") != sha256_file(path):
+        raise RuntimeError(f"実行記録と教師ファイルの内容が違う: {path.name}")
+    return {"file": path.name, "model": model, "route": record["route"], "sha256": record["sha256"]}
 
 
 def load_plans(path: Path) -> dict[str, dict]:
@@ -40,15 +62,8 @@ def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[
     rejected = []
     for record in records:
         plan_id = record.get("plan_id")
-        teacher = record.get("teacher") or {}
         if plan_id not in plans:
             rejected.append({"plan_id": plan_id, "reasons": ["unknown-plan"]})
-            continue
-        if teacher.get("model") != TEACHER_MODEL or teacher.get("weights_license") != TEACHER_LICENSE:
-            rejected.append({"plan_id": plan_id, "reasons": ["teacher-provenance"]})
-            continue
-        if teacher.get("terms") != TEACHER_TERMS:
-            rejected.append({"plan_id": plan_id, "reasons": ["teacher-terms"]})
             continue
         requests = record.get("requests") or []
         styles = {item.get("style") for item in requests}
@@ -81,7 +96,9 @@ def ingest_teacher(
 ) -> dict:
     plans = load_plans(plans_path)
     records = []
+    runs = []
     for path in sorted(teacher_dir.glob("*.jsonl")):
+        runs.append(check_run_record(path))
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 records.append(json.loads(line))
@@ -95,9 +112,8 @@ def ingest_teacher(
     (out / "eval.json").write_text(json.dumps(load_eval_items(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     manifest = {
         "teacher": {
-            "model": TEACHER_MODEL,
             "weights_license": TEACHER_LICENSE,
-            "terms": TEACHER_TERMS,
+            "runs": runs,
         },
         "seed": seed,
         "plans": len(plans),

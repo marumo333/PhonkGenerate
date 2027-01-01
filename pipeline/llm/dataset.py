@@ -65,6 +65,9 @@ def write_dataset(
     overlap = [row["request"] for row in train if row["request"] in held]
     if overlap:
         raise RuntimeError("評価の依頼が学習に入った")
+    # 学習と検証をプラン単位で分けるので、GPU の前にここで確かめる。
+    if len({row["prompt_seed"] for row in train}) < 2:
+        raise RuntimeError("検査を通ったプランが 2 つ未満なので、学習を始めない")
     out = root / "llm"
     out.mkdir(parents=True, exist_ok=True)
     (out / train_name).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train), encoding="utf-8")

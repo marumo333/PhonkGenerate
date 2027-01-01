@@ -9,6 +9,7 @@ STOP_USD = 80.0
 CPU_USD_PER_CORE_SEC = 0.0000131
 MEM_USD_PER_GIB_SEC = 0.00000222
 A100_40GB_USD_PER_SEC = 0.000608
+MEMORY_LIMIT_FACTOR = 2
 # Modal の公開単価。2027-01-01 に pricing ページで確認。
 GPU_USD_PER_SEC = {
     "A100-40GB": 0.000608,
@@ -50,10 +51,13 @@ def billed_usd(wall_sec: float, rate: float) -> float:
 
 
 def container_rate_usd_per_hour(*, gpu: bool, cpu_cores: float, memory_mib: int, gpu_name: str = "A100-40GB") -> float:
-    """要求した CPU とメモリ、GPU があればその種類の単価を足した時間単価。"""
+    """CPU とメモリ、GPU があればその種類の単価を足した時間単価。
+
+    Modal は要求と実使用の多い方に課金する。メモリは上限（要求の 2 倍）で見積もる。
+    """
     if cpu_cores < 0 or memory_mib < 0:
         raise ValueError("CPU とメモリは 0 以上")
-    memory_gib = memory_mib / 1024.0
+    memory_gib = memory_mib * MEMORY_LIMIT_FACTOR / 1024.0
     rate = cpu_cores * CPU_USD_PER_CORE_SEC * 3600.0 + memory_gib * MEM_USD_PER_GIB_SEC * 3600.0
     if gpu:
         rate += GPU_USD_PER_SEC.get(gpu_name, A100_40GB_USD_PER_SEC) * 3600.0

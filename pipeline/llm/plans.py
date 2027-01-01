@@ -243,9 +243,17 @@ def make_plans(count: int, *, seed: int = 0, prompts: list[str] | None = None) -
                 "卒業式のあとに聴く明るいJ-POP",
             ]
         )
-        # 書き出しの約 15% はインスト。依頼文にもボーカルなしと書く。
-        if prompts is None and rng.random() < 0.15:
-            prompt = f"{prompt}。インストでボーカルなし"
+        if prompts is None:
+            # 依頼で指定される BPM、旋法、キーを、様式と独立に広く振る。
+            low, high = (70, 105) if "ローファイ" in prompt else (110, 180)
+            if rng.random() < 0.15:
+                low, high = 70, 180
+            mode = rng.choice(["メジャー", "マイナー"])
+            key = rng.choice(KEYS)
+            prompt = f"{prompt}。BPM{rng.randint(low, high)}、キー{key}{mode}"
+            # 書き出しの約 15% はインスト。依頼文にもボーカルなしと書く。
+            if rng.random() < 0.15:
+                prompt = f"{prompt}。インストでボーカルなし"
         plan = make_plan(prompt, seed=seed + index)
         plan.pop("_mood", None)
         rows.append({"prompt": prompt, "plan": plan})

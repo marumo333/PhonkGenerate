@@ -12,8 +12,9 @@ MODEL_DIR="$(absolute "${1:-$ROOT/production/llm/merged}")"
 OUT_DIR="$(absolute "${2:-$ROOT/production/llm/mlx-4bit}")"
 cd "$ROOT"
 
-if ! python3 -c 'import mlx_lm' 2>/dev/null; then
-  echo "mlx_lm がありません。Apple の MLX を入れてから再実行してください。" >&2
+MLX_LM_VERSION="0.32.2"
+if ! python3 -c 'import sys, mlx_lm; sys.exit(mlx_lm.__version__ != sys.argv[1])' "$MLX_LM_VERSION" 2>/dev/null; then
+  echo "mlx-lm $MLX_LM_VERSION が要ります。pip install mlx-lm==$MLX_LM_VERSION を別の仮想環境で実行してください。" >&2
   exit 1
 fi
 

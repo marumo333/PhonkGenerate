@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pipeline.llm.revisions import pinned_revision
+
 CANDIDATE_TOKENIZERS = {
     "A": "llm-jp/llm-jp-3-980m-instruct3",
     "B": "sbintuitions/sarashina2.2-0.5b-instruct-v0.1",
@@ -22,8 +24,8 @@ def default_cache_root() -> Path:
     return Path.home() / ".cache" / "phonkgenerate"
 
 
-def cache_dir_for(model_id: str, cache_root: Path) -> Path:
-    return cache_root / "llm" / "tokenizers" / model_id.replace("/", "--")
+def cache_dir_for(model_id: str, cache_root: Path, revision: str) -> Path:
+    return cache_root / "llm" / "tokenizers" / f"{model_id.replace('/', '--')}@{revision}"
 
 
 def _require_fast(tokenizer, model_id: str):
@@ -36,12 +38,13 @@ def load_candidate_tokenizer(model_id: str, *, cache_root: Path | None = None):
     from transformers import AutoTokenizer
 
     root = cache_root or default_cache_root()
-    cached = cache_dir_for(model_id, root)
+    revision = pinned_revision(model_id, root)
+    cached = cache_dir_for(model_id, root, revision)
     if (cached / "tokenizer.json").is_file():
         return _require_fast(AutoTokenizer.from_pretrained(cached, use_fast=True), model_id)
 
     # tokenizer.model しか無いモデルは、use_fast=True の読み込みで一度だけ変換される。
-    tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, use_fast=True)
     _require_fast(tokenizer, model_id)
     cached.mkdir(parents=True, exist_ok=True)
     tokenizer.save_pretrained(cached)

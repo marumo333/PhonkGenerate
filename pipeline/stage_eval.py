@@ -65,7 +65,7 @@ def normalize_cer_text(text: str) -> str:
 def pitch_hits(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50.0) -> tuple[int, int]:
     """基準で有声の全フレームを分母にする。予測が無声のフレームは外れに数える。
 
-    mir_eval の raw pitch accuracy と同じ定義。0 以下は無声。
+    mir_eval の `raw pitch accuracy` と同じ定義。0 以下は無声。
     """
     heard = np.asarray(heard, dtype=np.float64)
     expected = np.asarray(expected, dtype=np.float64)
@@ -236,6 +236,31 @@ def _expected_f0(labels: dict, frames: int, duration: float) -> np.ndarray:
     return expected
 
 
+def voiced_expected(labels: dict, reference: np.ndarray, frames: int, duration: float, sample_rate: int = 44100):
+    """楽譜の音高を、参照の歌声が有声のフレームだけに置く。無声の子音は数えない。"""
+    expected = _expected_f0(labels, frames, duration)
+    _f0, voiced = detect_pitch(reference, sample_rate)
+    mask = np.zeros(frames, dtype=bool)
+    length = min(frames, voiced.size)
+    mask[:length] = voiced[:length]
+    expected[~mask] = 0.0
+    return expected
+
+
+def reference_pitch_rate(renders: list[Path]) -> float:
+    """UTAU の参照そのものが、楽譜の音高にどれだけ乗っているか。"""
+    hits = total = 0
+    for wav in renders:
+        labels = json.loads(wav.with_name(wav.stem + ".labels.json").read_text(encoding="utf-8"))
+        audio = decode_mono(wav, 44100)
+        f0, voiced = detect_pitch(audio, 44100)
+        expected = voiced_expected(labels, audio, f0.size, audio.size / 44100)
+        phrase_hits, phrase_total = pitch_hits(np.where(voiced, f0, 0.0), expected)
+        hits += phrase_hits
+        total += phrase_total
+    return hits / total if total else 0.0
+
+
 def _load_singers(acoustic_path: Path, vocoder_path: Path):
     from pipeline.diffusion import ShallowDiffusionAcoustic
     from pipeline.vocoder import BigVGANBase44k
@@ -312,7 +337,8 @@ def _evaluate_singing(
         frames = max(f0.size, int(np.ceil(f0.size * reference_duration / max(duration, 1e-6))))
         heard = np.zeros(frames, dtype=np.float64)
         heard[: f0.size] = np.where(voiced, f0, 0.0)
-        phrase_hits, phrase_total = pitch_hits(heard, _expected_f0(labels, frames, reference_duration))
+        expected = voiced_expected(labels, decode_mono(reference_wav, 44100), frames, reference_duration)
+        phrase_hits, phrase_total = pitch_hits(heard, expected)
         hits += phrase_hits
         voiced_total += phrase_total
         distance = _edit(target, normalize_cer_text(transcribe(generated)))

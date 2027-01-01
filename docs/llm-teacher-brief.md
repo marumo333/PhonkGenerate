@@ -1,6 +1,8 @@
 # 曲プラン教師への指示
 
-この文書は、教師エージェントが従う指示の本文。教師は DeepSeek V4.1 Flash。Modal では動かさない。重みのライセンスは MIT。利用条件は Cursor ToS 2026-09-03 §1.5(v) で、Service と競合するモデルの学習に使わないこと。
+この文書は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。MIT の重みを Modal で自分で動かす。公式 API を使うなら、出力を学習に使ってよいことを、先に規約で確かめる。
+
+Claude、Gemini、Grok の出力は、LLM の学習データに使わない。各社の規約に触れる。コーディング用のエージェントに歌詞や依頼文を書かせて、教師データにしない。
 
 入力は `plans.jsonl`。各行は `plan_id` と `plan`。プランに仮の歌詞は入っていない。出力は JSONL。1 ファイルあたりプラン 250 件。
 
@@ -34,7 +36,7 @@
 ## 出力の 1 行
 
 ```json
-{"plan_id":"p20270102-00000","requests":[{"style":"casual","text":"..."},{"style":"vague","text":"..."},{"style":"detailed","text":"..."}],"lyrics":{"intro":["..."],"verse":["..."],"chorus":["..."],"outro":["..."]},"teacher":{"model":"deepseek-v41-flash-1017 via Grok Build","weights_license":"MIT","terms":"Cursor ToS 2026-09-03 §1.5(v): no training of models competitive with the Service"}}
+{"plan_id":"p20270102-00000","requests":[{"style":"casual","text":"..."},{"style":"vague","text":"..."},{"style":"detailed","text":"..."}],"lyrics":{"intro":["..."],"verse":["..."],"chorus":["..."],"outro":["..."]}}
 ```
 
 `lyrics` のキーは、そのプランのセクション名と一致させる。欠けたセクションがある行は取り込まない。
@@ -47,7 +49,14 @@
 python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20270102
 ```
 
-2. 250 件ずつ教師に渡し、出力 JSONL を 1 ディレクトリに置く。
+2. 250 件ずつ教師に渡し、出力 JSONL を 1 ディレクトリに置く。生成を呼び出したプログラムが、JSONL ごとに実行記録 `<ファイル名>.run.json` を隣に書く。教師の出力の中の自己申告は、出所の証拠にしない。
+
+```json
+{"model":"deepseek-ai/<使った版>","route":"modal-self-host","sha256":"<JSONL の sha256>"}
+```
+
+`route` は `modal-self-host` か `deepseek-official-api`。実行記録が無いか、sha256 が合わないファイルは取り込まない。
+
 3. 取り込む。乾式で教師データを使うときは次。
 
 ```bash

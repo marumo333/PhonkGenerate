@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler
 
 from pipeline.accel import autocast_bf16, enable_cuda_math, make_adamw
 from pipeline.acoustic_dataset import AcousticNpz, collate_acoustic
@@ -41,6 +41,9 @@ from pipeline.stage1 import checkpoint_step, train_stage1
 from pipeline.train_production import train_vocoder_production
 
 
+ACOUSTIC_CHECKPOINT_EVERY = 2000
+
+
 def _device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -60,48 +63,36 @@ def _loop_bpm(path: Path) -> float | None:
 
 
 def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started: float, dry_run: bool = False) -> dict:
-    if stage == 2:
-        paths = sorted((root / "commercial" / "stage2" / "scores").glob("*.ust"))
-        audio = sorted((root / "commercial" / "raw").glob("*.wav"))[:8]
-    elif stage == 5:
-        paths = []
-        audio = sorted((root / "commercial" / "stage5").glob("*.wav"))
-    else:
+    """自作のループだけで、指定のステップ数だけ進める。取得物や非商用の音は読まない。"""
+    if stage not in {2, 5}:
         raise ValueError("パターンの段階ではない")
+    audio = sorted((root / "commercial" / f"stage{stage}").glob("*.wav"))
     if not audio:
         raise RuntimeError(f"段階 {stage} の音声が無い")
     grids = np.stack([onset_grid(decode_mono(path), bpm=_loop_bpm(path)) for path in audio])
     out = train_dir(root, dry_run=dry_run) / f"stage{stage}"
     checkpoint = out / "pattern.pt"
     start = checkpoint_step(checkpoint)
-    deadline = _stretch_deadline(container_started, dry_run)
-    ran_total = 0
-    while True:
-        report = train_stage1(
-            audio,
-            out,
-            steps=start + ran_total + steps,
-            resume=checkpoint if checkpoint.exists() else None,
-            device=_device(),
-            grids=grids,
-        )
-        if int(report["steps_ran"]) == 0:
-            break
-        written = out / "stage1.pt"
-        if written.exists():
-            written.replace(checkpoint)
-        ran_total += int(report["steps_ran"])
-        if dry_run or time.time() >= deadline:
-            break
+    report = train_stage1(
+        audio,
+        out,
+        steps=start + steps,
+        resume=checkpoint if checkpoint.exists() else None,
+        device=_device(),
+        grids=grids,
+    )
+    ran_total = int(report["steps_ran"])
+    written = out / "stage1.pt"
+    if ran_total and written.exists():
+        written.replace(checkpoint)
     wall = time.time() - container_started
     record_progress(progress_path(root, dry_run=dry_run), stage=stage, steps_done=start + ran_total, wall_sec=wall)
     return {
         "stage": stage,
         "steps_ran": ran_total,
         "steps_done": start + ran_total,
-        "gpu_wall_sec": wall,
-        "scores": len(paths) if stage == 2 else 0,
-        "stretch": True,
+        "wall_sec": wall,
+        "loops": len(audio),
     }
 
 
@@ -133,7 +124,9 @@ def prepare_phase(model: ShallowDiffusionAcoustic, out: Path, phase: str, device
     return ckpt, optimizer, start
 
 
-def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, container_started: float) -> dict:
+def train_acoustic_chunk(
+    root: Path, *, steps: int | None, dry_run: bool, container_started: float, commit=lambda: None
+) -> dict:
     paths = sorted((root / "commercial" / "acoustic").glob("*.npz"))
     if not paths:
         raise RuntimeError("音響の学習データが無い")
@@ -152,18 +145,22 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
     out = train_dir(root, dry_run=dry_run) / "acoustic"
     combined = out / "acoustic.pt"
     deadline = _stretch_deadline(container_started, dry_run)
+    dataset = AcousticNpz(paths, frames)
+    # 楽譜が少なくてもバッチを満たすように繰り返し抽出し、worker は作り直さない。
     loader = DataLoader(
-        AcousticNpz(paths, frames),
-        batch_size=min(batch_size, len(paths)),
-        shuffle=True,
+        dataset,
+        batch_size=batch_size,
+        sampler=RandomSampler(dataset, replacement=True, num_samples=batch_size * 200),
         num_workers=2,
+        persistent_workers=True,
         pin_memory=device == "cuda",
         collate_fn=collate_acoustic,
-        drop_last=False,
+        drop_last=True,
     )
     ran = 0
     last = None
     phase_reports = []
+    finished = False
     while time.time() < deadline:
         phase = next_acoustic_phase(acoustic_state)
         if phase == "draft":
@@ -175,6 +172,7 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
         ckpt, optimizer, start = prepare_phase(model, out, phase, device)
         if start >= budget:
             if phase == "diffusion":
+                finished = True
                 break
             acoustic_state["draft_done"] = True
             acoustic_state["phase"] = "diffusion"
@@ -211,6 +209,9 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
             losses.append(float(last.float().cpu()))
             phase_ran += 1
             ran += 1
+            if phase_ran % ACOUSTIC_CHECKPOINT_EVERY == 0:
+                _save_acoustic(ckpt, model, optimizer, start + phase_ran, phase)
+                commit()
             if phase == "draft" and not dry_run and loss_plateau(losses, step=start + phase_ran):
                 plateaued = True
                 break
@@ -248,6 +249,7 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
         "batch": batch_size,
         "stretch": True,
         "draft_done": bool(acoustic_state.get("draft_done")),
+        **({"stopped": "max-steps"} if finished else {}),
     }
 
 

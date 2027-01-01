@@ -20,15 +20,14 @@
 
 | 役割 | モデル | ライセンス | 確認 |
 |---|---|---|---|
-| 教師の既定 | DeepSeek V4.1 Flash。Grok Build の別エージェント | 重みは MIT | 利用条件は Cursor ToS 2026-09-03 §1.5(v)。指示は [llm-teacher-brief.md](llm-teacher-brief.md) |
-| 教師の控え | `llm-jp/llm-jp-3-13b-instruct3` または `sbintuitions/sarashina2.2-3b-instruct-v0.1` | Apache 2.0 または MIT | 既定では動かさない |
+| 教師 | DeepSeek V4.1 Flash。MIT の重みを Modal で動かす。公式 API は規約を確かめてから | 重みは MIT | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。生成の仕組みはまだ無い |
 | LoRA 候補 A | `llm-jp/llm-jp-3-980m-instruct3` | Apache 2.0 | モデルカード |
 | LoRA 候補 B | `sbintuitions/sarashina2.2-0.5b-instruct-v0.1` | MIT | モデルカード |
 | 基準 C | 980m をそのまま few-shot | Apache 2.0 | 学習しない |
 
 PEFT は Hugging Face のライブラリで、ライセンスは Apache 2.0。出典は https://github.com/huggingface/peft/blob/main/LICENSE 。vLLM と outlines は使わない。端末の推論は Apple の MLX。
 
-教師の出力を学習に使う。DeepSeek の重みは MIT。Cursor ToS の条件はマニフェストに残す。控えの Apache 2.0 と MIT も、出力の商用利用を禁じていない。
+教師の出力を学習に使う。DeepSeek の重みは MIT。出所は、生成を呼び出した側が残す実行記録（モデル名、経路、JSONL の sha256）で確かめ、マニフェストに残す。Claude、Gemini、Grok の出力は学習データに使わない。
 
 ## 費用
 
@@ -46,7 +45,7 @@ modal run --detach pipeline/modal_app.py --action llm-train-ab
 modal run --detach pipeline/modal_app.py --action llm-eval
 ```
 
-`llm-dry` は最初に、同じ像で候補 A/B のトークナイザを読み、日本語の一文を符号化する。`--teacher-dir` が無いときは 20 プラン、依頼 2 つずつの仮データ。`--teacher-dir` があるときは教師 JSONL を上げ、検査の通過と却下の件数と理由を出し、通過した対から小さな学習分割を作る。評価 100 件は学習に入れない。そのあと A と B に LoRA 10 ステップ、A、B、C の評価を GPU で 10 件ずつ。乾式の分割は `train-dry.jsonl` に書き、本番の `train.jsonl` は上書きしない。請求は `/data/production/llm-ledger.json` に書く。遠隔呼び出しの前に制限時間いっぱいの費用を予約し、投影が 12 ドルに達するか 15 ドルを超えるなら始めない。`llm-gen`、`llm-ingest`、`llm-train-ab`、`llm-eval` も同じ台帳を通る。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
+`llm-dry` は最初に、同じ像で候補 A/B のトークナイザを読み、日本語の一文を符号化する。`--teacher-dir` が無いときは 20 プラン、依頼 2 つずつの仮データ。`--teacher-dir` があるときは教師 JSONL を上げ、検査の通過と却下の件数と理由を出し、通過した対から小さな学習分割を作る。評価 100 件は学習に入れない。そのあと A と B に LoRA 10 ステップ、A、B、C の評価を GPU で 10 件ずつ。乾式の分割は `train-dry.jsonl` に書き、本番の `train.jsonl` は上書きしない。Hugging Face のモデルは、最初に使ったコミットに固定し、`/data/llm/revisions.json` に残す。請求は `/data/production/llm-ledger.json` に書く。遠隔呼び出しの前に制限時間いっぱいの費用を予約し、投影が 12 ドルに達するか 15 ドルを超えるなら始めない。`llm-gen`、`llm-ingest`、`llm-train-ab`、`llm-eval` も同じ台帳を通る。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
 
 トークナイザは `use_fast=True` で読む。llm-jp は Hub の `tokenizer.json` を使う。Sarashina は `tokenizer.model` しか無いので、一度だけ速い `tokenizer.json` に変換して Volume に置く。`sentencepiece` は 0.2.2、`protobuf` は 6.33.5。0.2.3 は protobuf 7 の gencode で、Modal の実行時 protobuf 6 と合わない。
 

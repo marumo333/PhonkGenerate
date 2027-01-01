@@ -105,8 +105,9 @@ def fetch_modal_app_cost(*, started: datetime = BUDGET_START, app_name: str = AP
                 "cost": str(getattr(row, "cost", "")),
                 "interval": str(getattr(row, "interval_start", "")),
             }
-            serialized.append(item)
             if _row_matches_app(row, app_name=app_name, app_id=app_id):
+                # 他のアプリの名前と費用は記録に残さない。
+                serialized.append(item)
                 matched += 1
                 total += float(getattr(row, "cost", 0.0) or 0.0)
         report["modal_report"] = serialized
@@ -162,7 +163,8 @@ class Budget:
         ledger = load_cost_ledger(self.path)
         fetched = self.fetch()
         if fetched.get("modal_usd") is not None:
-            other = _container_usd(load_ledger(self.root / "production" / self.other_file))
+            theirs = load_cost_ledger(self.root / "production" / self.other_file)
+            other = _container_usd(theirs) + float(theirs.get("legacy_usd") or 0.0)
             mine = max(0.0, float(fetched["modal_usd"]) - other)
             ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), mine)
         self._save(ledger)

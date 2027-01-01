@@ -20,6 +20,10 @@ _TABLE = {name: index + 1 for index, name in enumerate(_SINGLES + ["ー"] + _YOO
 assert max(_TABLE.values()) < SILENCE_ID
 
 
+def all_morae() -> list[str]:
+    return list(_TABLE)
+
+
 def to_hiragana(text: str) -> str:
     return "".join(chr(ord(char) - 0x60) if 0x30A1 <= ord(char) <= 0x30F6 else char for char in text)
 

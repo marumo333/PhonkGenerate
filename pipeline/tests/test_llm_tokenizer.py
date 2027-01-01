@@ -23,12 +23,10 @@ class TokenizerPinTest(unittest.TestCase):
         self.assertIn("llm-jp/llm-jp-3-980m-instruct3", text)
         self.assertIn("sbintuitions/sarashina2.2-0.5b-instruct-v0.1", text)
 
-    def test_lora_and_teacher_use_the_shared_loader(self):
+    def test_lora_uses_the_shared_loader(self):
         lora = (ROOT / "pipeline" / "llm" / "lora_train.py").read_text(encoding="utf-8")
-        teacher = (ROOT / "pipeline" / "llm" / "teacher.py").read_text(encoding="utf-8")
         self.assertIn("load_candidate_tokenizer", lora)
         self.assertNotIn("AutoTokenizer.from_pretrained(model_id)", lora)
-        self.assertIn("load_candidate_tokenizer", teacher)
 
     def test_llm_dry_checks_tokenizers_before_training(self):
         text = (ROOT / "pipeline" / "modal_app.py").read_text(encoding="utf-8")

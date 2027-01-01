@@ -81,18 +81,23 @@ def train_lora(
     steps: int,
     seed: int = SEED,
     val_every: int = VAL_EVERY,
+    revision: str | None = None,
 ) -> dict:
     import torch
     from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
     from transformers import AutoModelForCausalLM, set_seed
 
-    from pipeline.llm.tokenizer import load_candidate_tokenizer
+    from pipeline.llm.revisions import pinned_revision
+    from pipeline.llm.tokenizer import default_cache_root, load_candidate_tokenizer
 
     set_seed(seed)
     tokenizer = load_candidate_tokenizer(model_id)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.bfloat16)
+    revision = revision or pinned_revision(model_id, default_cache_root())
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id, revision=revision, use_safetensors=True, torch_dtype=torch.bfloat16
+    )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
     model = get_peft_model(
@@ -130,6 +135,7 @@ def train_lora(
     tokenizer.save_pretrained(out_dir)
     report = {
         "model_id": model_id,
+        "revision": revision,
         "seed": seed,
         "steps_ran": ran,
         "best_val": stopper.best,

@@ -48,7 +48,7 @@ APIv2 は鍵が要る。鍵は環境変数 `FREESOUND_API_KEY` からだけ読�
 
 ## まだ骨組みのもの
 
-- PDMX の書庫取得（`download-pdmx`）と、CSV の矛盾除去・重複除去・J-POP 候補の非商用送り。
+- PDMX の書庫取得（`download-pdmx`）。非商用の場所にだけ置き、学習では読まない。
 - Lem の音声本体。権利文書だけ取った。
 - つくよみちゃんのレンダリング。Python で WAV を作る。公式音源での測定は研究ログ。
 - 曲プランの意図検査。`pipeline/features/song_plan.feature` を pytest-bdd で走らせる。CI は偽バックエンド。
@@ -79,7 +79,6 @@ python3 -m pipeline render-tsukuyomi --root data --score-kind self-made
 ```bash
 modal run pipeline/modal_app.py --action prepare-stage1
 modal run --detach pipeline/modal_app.py --action bench-a100
-modal run --detach pipeline/modal_app.py --action train-stage1-a100
 ```
 
 Freesound も取るときは、Modal の Secret `freesound` に `FREESOUND_API_KEY` を置く。手元で取るときだけ、環境変数に置く。
@@ -97,15 +96,15 @@ modal run pipeline/modal_app.py --action stage1-smoke
 
 商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 の商用学習は商用 Volume だけを使う。
 
-非商用に限る Freesound の音と、PDMX の書庫と展開先は、非商用 Volume に置く。手元では `data-noncommercial/` になる。商用側へ書くのは、`PDMX.csv` で商用に振り分けた曲の音符だけである。J-POP 候補の一覧は持たないので、題名やタグに日本語の文字か `pipeline/pdmx.py` の語がある曲は、すべて候補とみなす。
+非商用に限る Freesound の音と、PDMX の書庫は、非商用 Volume に置く。手元では `data-noncommercial/` になる。PDMX から商用側へは何も書かない。取り直しでライセンスが商用でなくなった音は、商用側の原音から消す。
 
 合格判定の歌詞は、`pipeline/eval_phrases.json` の自作 60 文である。学習の楽譜には入れない。つくよみちゃんで `commercial/eval-renders` にレンダリングし、50 文以上で CER を見る。
 
 本学習の段階 1 は A100 で、起動の前に Lean と既知解答の試験を通す。参照テンポは、Freesound の名前とタグの BPM を、長さが 4/4 の整数小節かで確かめたものだけ台帳の `ref_bpm` と `ref_beats` に書く。`ac_tempo` は取れたときだけ突き合わせる。FMA の曲は参照が無いので、学習だけに使う。自作ループは BPM と拍が分かっている。段階 1 の合格は、モデルが生成した音声で見る。Freesound の参照素材はテンポだけを見て、拍の位相は見ない。拍の F 値は、拍の格子が分かっている自作ループだけで見る。参照素材の確認は、判定器の校正であり、段階の合格ではない。パターンモデルはまだ音声を出さないので、段階 1 はまだ合格にしない。
 
-学習は内側と外側に分ける。A100 の内側は、格子を読んで学習するだけにする。参照素材の校正と、拍の判定は CPU で一度行う。費用の台帳は、ステップ時間ではなく、GPU と CPU の全コンテナについて、呼び出し側が測った待ち時間と縮小待ちの秒で書く。台帳を書くのは外側の CPU だけで、遠隔呼び出しの前に制限時間いっぱいの費用を予約し、終わったら実際の秒に直す。学習の進み具合は、本番が `train/progress.json`、乾式が `train-dry/progress.json` に分けて書く。重みとキャッシュも同じく分ける。拍検出の前に、音声を hop 512 の倍数まで無音で伸ばす。平滑窓がオンセット包絡より長いときも、末尾を伸ばす。1 件の失敗は報告にエラーとして残し、判定全体は止めない。
+学習は内側と外側に分ける。GPU の内側は、格子を読んで学習するだけにする。参照素材の校正と、拍の判定は CPU で一度行う。費用の台帳は、ステップ時間ではなく、GPU と CPU の全コンテナについて、呼び出し側が測った待ち時間と縮小待ちの秒で書く。台帳を書くのは外側の CPU だけで、遠隔呼び出しの前に制限時間いっぱいの費用を予約し、終わったら実際の秒に直す。各コンテナはメモリの上限を予約の 2 倍に置き、予約もその上限で見積もる。学習の進み具合は、本番が `train/progress.json`、乾式が `train-dry/progress.json` に分けて書く。重みとキャッシュも同じく分ける。拍検出の前に、音声を hop 512 の倍数まで無音で伸ばす。平滑窓がオンセット包絡より長いときも、末尾を伸ばす。1 件の失敗は報告にエラーとして残し、判定全体は止めない。
 
-通しの実行は、データを揃えてから段階 1〜5 とボコーダを順に回す。乾式は各段階 2 ステップで、データの用意、学習、評価、進行、85 ドル上限を確かめる。
+通しの実行は、データを揃えてから段階 1〜5 とボコーダを順に回す。乾式は各段階 2 ステップで、データの用意、学習、評価、進行、85 ドル上限を確かめる。伴奏の段階 1、2、5 は CPU で学習し、歌唱の段階 3、4 とボコーダは GPU で学習する。本番は、合格した段階とボコーダの完了を `train/passed.json` に残し、再実行は続きから始める。外側は 22 時間で自分から区切る。そのあと同じコマンドをもう一度実行する。
 
 本番の GPU の学習は、1 コンテナがおよそ 45 分の区間を回し、モデルとコンパイル済みのグラフを区間のあいだ保持する。評価は区間のあいだに CPU で行う。`TORCHINDUCTOR_CACHE_DIR` と `TRITON_CACHE_DIR` は Volume の `production/compile-cache` に置く。音響の入力は、音素数を少数の固定長へ揃え、フレーム数は乾式 32、本番 689 にする。ボコーダの区間とメルは先に Volume へ書き、区間長は 4096、8192、16384 の順に伸ばす。バッチは 16、学習は一から。チェックポイントは 2000 ステップごと。
 

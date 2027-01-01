@@ -90,6 +90,6 @@ def prepare_teacher_dry(
         "manifest": manifest,
     }
     (out / "dry-teacher.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if not small:
-        raise RuntimeError("通った学習対が無いので LoRA を始めない")
+    if len({row["plan_id"] for row in small}) < 2:
+        raise RuntimeError("通った学習対のプランが 2 つ未満なので LoRA を始めない")
     return summary

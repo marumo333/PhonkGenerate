@@ -13,7 +13,6 @@ from unittest import mock
 
 import numpy as np
 
-from pipeline.curriculum_data import commercial_pdmx_notes
 from pipeline.download import download_stage1, zip_targets
 from pipeline.eval_scores import MIN_PHRASES, assert_held_out, load_phrases
 from pipeline.freesound import FreesoundClient, allowed_preview_url
@@ -23,7 +22,6 @@ from pipeline.llm.lora_train import EarlyStop, split_by_plan
 from pipeline.llm.plans import normalize_key_token
 from pipeline.llm.predict import build_prompt, parse_plan
 from pipeline.paths import cost_ledger_path, progress_path, train_dir
-from pipeline.pdmx import looks_jpop
 from pipeline.phonemes import SILENCE_ID, label_frames, phoneme_id
 from pipeline.production import load_progress, record_progress
 
@@ -141,7 +139,7 @@ class DownloadSafetyTest(unittest.TestCase):
             root = Path(tmp) / "commercial-volume"
             other = Path(tmp) / "noncommercial-volume"
             with (
-                mock.patch.dict(os.environ, {"FREESOUND_API_KEY": "test-key-not-real"}),
+                mock.patch.dict(os.environ, {"FREESOUND_API_KEY": "dummy"}),
                 mock.patch("pipeline.download.FMA_TRACKS", []),
                 mock.patch("pipeline.download.fetch_sound", return_value=sound),
                 mock.patch("pipeline.freesound.FreesoundClient.search_cc0_page", return_value=([], None)),
@@ -162,32 +160,6 @@ class DownloadSafetyTest(unittest.TestCase):
 def _midi_bytes() -> bytes:
     track = bytes([0, 0x90, 60, 64, 0x83, 0x60, 0x80, 60, 64, 0, 0xFF, 0x2F, 0])
     return b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480) + b"MTrk" + struct.pack(">I", len(track)) + track
-
-
-class PdmxSplitTest(unittest.TestCase):
-    def test_only_commercial_rows_give_notes_and_jpop_is_excluded(self):
-        self.assertTrue(looks_jpop({"song_name": "夜の歌"}))
-        self.assertTrue(looks_jpop({"song_name": "Theme", "tags": "anime-piano"}))
-        self.assertFalse(looks_jpop({"song_name": "Minuet", "composer_name": "Bach"}))
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            (base / "mid").mkdir()
-            for name in ("ok", "jpop", "conflict"):
-                (base / "mid" / f"{name}.mid").write_bytes(_midi_bytes())
-            (base / "PDMX.csv").write_text(
-                "path,mid,song_name,license_conflict\n"
-                "a,./mid/ok.mid,Minuet,False\n"
-                "b,./mid/jpop.mid,アニメの歌,False\n"
-                "c,./mid/conflict.mid,Waltz,True\n",
-                encoding="utf-8",
-            )
-            lines = commercial_pdmx_notes(base)
-        self.assertEqual([json.loads(line)["path"] for line in lines], ["mid/ok.mid"])
-
-    def test_missing_table_stops(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(RuntimeError):
-                commercial_pdmx_notes(Path(tmp))
 
 
 class LlmFixTest(unittest.TestCase):

@@ -9,7 +9,6 @@ import numpy as np
 
 from pipeline.cost import allow_step, cost_usd, would_exceed
 from pipeline.curriculum import distillation_allowed, finetune_allowed, stage_allowed
-from pipeline.pdmx import split_rows
 from pipeline.render_tsukuyomi import labels_from_ust, parse_ust
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assert_commercial_clean, assign_split
 from pipeline.evaluate import chroma_key, frechet_distance, rhythm_regularity, scale_hit_rate
@@ -69,23 +68,6 @@ class CurriculumTest(unittest.TestCase):
         self.assertFalse(distillation_allowed(**{**ready, "evaluated": False}))
         self.assertFalse(distillation_allowed(**{**ready, "decision": None}))
         self.assertFalse(distillation_allowed(**{**ready, "cost_fits": False}))
-
-
-class PdmxTest(unittest.TestCase):
-    def test_dedup_and_split(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "PDMX.csv"
-            path.write_text(
-                "path,song_name,license_conflict,subset:no_license_conflict\n"
-                "a,one,False,True\n"
-                "a,one,False,True\n"
-                "b,two,True,False\n"
-                "c,jpop,False,True\n",
-                encoding="utf-8",
-            )
-            split = split_rows(path, jpop_ids={"jpop"})
-            self.assertEqual([row["id"] for row in split[COMMERCIAL]], ["a"])
-            self.assertEqual(sorted(row["id"] for row in split[NONCOMMERCIAL]), ["b", "c"])
 
 
 class RenderLabelTest(unittest.TestCase):

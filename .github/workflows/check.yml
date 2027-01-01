@@ -17,6 +17,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # push した全部のコミットメッセージを検査するので、履歴を取る。
+          fetch-depth: 0
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.10"
@@ -35,6 +37,8 @@ jobs:
           /tmp/elan/elan-init -y --default-toolchain none
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: ./scripts/check.sh
+        env:
+          CHECK_BASE: ${{ github.event.before }}
 
   pip-audit:
     runs-on: ubuntu-24.04

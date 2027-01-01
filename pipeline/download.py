@@ -179,6 +179,10 @@ def _ingest_freesound(
         "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
         "stage": 1,
     }
+    if mapped != "CC0-1.0" or decision != "commercial":
+        # 前は商用で取った音でも、いまの設定が商用でなければ残さない。
+        for suffix in (".mp3", ".wav"):
+            (root / "commercial" / "raw" / f"{item_id}{suffix}").unlink(missing_ok=True)
     if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
         upsert(
             manifest,

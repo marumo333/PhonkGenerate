@@ -6,12 +6,9 @@ from pathlib import Path
 
 def acoustic_missing(root: Path) -> list[str]:
     missing = []
-    scores = list((root / "commercial" / "stage2" / "scores").glob("*.ust")) if (root / "commercial" / "stage2" / "scores").exists() else []
-    notes = root / "commercial" / "stage2" / "pdmx-notes.jsonl"
-    if not scores:
-        missing.append("段階 2: 自作の J-POP コード進行の楽譜が commercial/stage2/scores に無い")
-    if not notes.exists():
-        missing.append("段階 2: PDMX のリズムと音符の参照 commercial/stage2/pdmx-notes.jsonl が無い")
+    directory = root / "commercial" / "singing-scores"
+    if not (directory.exists() and list(directory.glob("*.ust"))):
+        missing.append("段階 3: 自作の歌唱楽譜が commercial/singing-scores に無い")
     renders = list((root / "commercial" / "renders").glob("**/*.labels.json")) if (root / "commercial" / "renders").exists() else []
     bank = root / "commercial" / "tsukuyomi"
     if not bank.exists():

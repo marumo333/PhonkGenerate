@@ -19,6 +19,15 @@ SECRET_PATTERNS = [
     ("GitHub のトークン", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
     ("GitHub の個人用トークン", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
     ("Slack のトークン", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("Modal のトークン", re.compile(r"\ba[ks]-[A-Za-z0-9]{16,}")),
+    ("Hugging Face のトークン", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
+    (
+        "鍵の値の書き込み",
+        re.compile(
+            r"(?:MODAL_TOKEN_ID|MODAL_TOKEN_SECRET|FREESOUND_API_KEY|HF_TOKEN|DEEPSEEK_API_KEY)"
+            r"[\"']?\s*[=:]\s*[\"']?[A-Za-z0-9_-]{16,}"
+        ),
+    ),
 ]
 
 

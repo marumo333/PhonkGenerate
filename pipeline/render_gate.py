@@ -45,8 +45,9 @@ def judge_render(
     pitch_errors = []
     for label in labels["labels"]:
         # 子音の直後、次の音の先行発音より前を見る。
-        start_sec = float(label["start_sec"]) + 0.04
-        end_sec = float(label["start_sec"]) + min(0.16, max(0.08, 0.45 * float(label["duration_sec"])))
+        anchor = float(label.get("vowel_sec", label["start_sec"]))
+        start_sec = anchor + 0.04
+        end_sec = anchor + min(0.16, max(0.08, 0.45 * float(label["duration_sec"])))
         start = int(round(start_sec * sample_rate))
         end = int(round(end_sec * sample_rate))
         clip = audio[start:end]

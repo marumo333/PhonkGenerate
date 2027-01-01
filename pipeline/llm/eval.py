@@ -84,20 +84,22 @@ def evaluate_items(items: list[dict], *, predict) -> dict:
     intent_ok = 0
     lyrics = []
     began = time.perf_counter()
-    tokens = 0
+    chars = 0
     for item in items:
         plan = predict(item["prompt"])
         if isinstance(plan, dict):
             parsed += 1
+            # 形が合わないプランは、意図も不合格。1 件の変な出力で評価を止めない。
             try:
                 validate_plan({key: plan[key] for key in plan if not str(key).startswith("_")})
-                schema_ok += 1
-            except ValueError:
+            except (ValueError, TypeError, KeyError):
                 pass
-            if intent_pass(plan, item.get("expect") or {}):
-                intent_ok += 1
+            else:
+                schema_ok += 1
+                if intent_pass(plan, item.get("expect") or {}):
+                    intent_ok += 1
             lyrics.append(str(plan.get("lyrics") or ""))
-            tokens += len(str(plan))
+            chars += len(str(plan))
     elapsed = max(1e-6, time.perf_counter() - began)
     peak = None
     try:
@@ -114,7 +116,8 @@ def evaluate_items(items: list[dict], *, predict) -> dict:
         "intent_pct": intent_ok / total,
         "distinct_2": distinct_n(lyrics, 2),
         "copy_rate": copy_rate(lyrics, ["なつのひかりがまぶしい"]),
-        "tokens_per_sec": tokens / elapsed,
+        "chars_per_sec": chars / elapsed,
+        "sec_per_item": elapsed / total,
         "peak_rss": peak,
     }
 

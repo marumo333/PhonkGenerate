@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pipeline.tests.test_llm_songplan import write_run_record
 from pipeline.llm.dataset import eval_prompts, load_eval_items
 from pipeline.llm.estimate import LLM_STOP_USD
-from pipeline.llm.ingest import TEACHER_LICENSE, TEACHER_MODEL, TEACHER_TERMS
 from pipeline.llm.plans import export_plans
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,7 +30,6 @@ def _teacher_record(plan_id: str, plan: dict, *, request: str, lyrics_line: str 
             {"style": "detailed", "text": f"BPMは{plan['bpm']}でキーは{plan['key']}の曲 {plan_id}"},
         ],
         "lyrics": lyrics,
-        "teacher": {"model": TEACHER_MODEL, "weights_license": TEACHER_LICENSE, "terms": TEACHER_TERMS},
     }
 
 
@@ -65,13 +64,13 @@ class TeacherDryPrepareTest(unittest.TestCase):
                     "plan_id": "p20270102-99999",
                     "requests": [{"style": "casual", "text": "知らないプラン"}],
                     "lyrics": {},
-                    "teacher": {"model": TEACHER_MODEL, "weights_license": TEACHER_LICENSE, "terms": TEACHER_TERMS},
                 }
             )
             (teacher_dir / "batch-000.jsonl").write_text(
                 "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
                 encoding="utf-8",
             )
+            write_run_record(teacher_dir / "batch-000.jsonl")
             summary = prepare_teacher_dry(root, plans_path=plans_path, teacher_dir=teacher_dir, train_limit=4)
             train = [json.loads(line) for line in (root / "llm" / "train-dry.jsonl").read_text(encoding="utf-8").splitlines() if line]
             eval_items = json.loads((root / "llm" / "eval.json").read_text(encoding="utf-8"))

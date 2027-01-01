@@ -17,5 +17,10 @@ def progress_path(root: Path, *, dry_run: bool = False) -> Path:
     return train_dir(root, dry_run=dry_run) / "progress.json"
 
 
+def passed_path(root: Path, *, dry_run: bool) -> Path:
+    """合格した段階の記録。外側だけが書く。"""
+    return train_dir(root, dry_run=dry_run) / "passed.json"
+
+
 def cost_ledger_path(root: Path) -> Path:
     return Path(root) / "production" / "ledger.json"

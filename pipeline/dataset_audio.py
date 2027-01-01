@@ -59,6 +59,15 @@ def cache_dir_for(work_dir: Path) -> Path:
     return work_dir / "vocoder-cache"
 
 
+def segment_starts(size: int, path: Path, windows_per_file: int) -> list[int]:
+    """区間の開始はメルのフレーム境界にする。歌声のレンダリングは全長を区切って使う。"""
+    last = max(0, size - SEGMENT)
+    if path.parent.name == "renders":
+        return list(range(0, max(1, size), SEGMENT))
+    starts = [(window * (last + 1) // windows_per_file) // HOP * HOP for window in range(windows_per_file)]
+    return sorted(set(starts))
+
+
 def precompute_vocoder_cache(work_dir: Path, paths: list[Path], *, windows_per_file: int = 4) -> Path:
     """区間とメルを Volume に先に書く。学習中の復号を減らす。入力が変われば作り直す。"""
     dest = cache_dir_for(work_dir)
@@ -75,12 +84,13 @@ def precompute_vocoder_cache(work_dir: Path, paths: list[Path], *, windows_per_f
         audio = decode_mono(path, SAMPLE_RATE)
         if audio.size < SEGMENT:
             audio = np.pad(audio, (0, SEGMENT - audio.size))
-        span = max(1, audio.size - SEGMENT + 1)
-        for window in range(windows_per_file):
-            start = 0 if span == 1 else int((window * span) / windows_per_file)
+        for window, start in enumerate(segment_starts(audio.size, path, windows_per_file)):
             wave = audio[start : start + SEGMENT].astype(np.float32)
             mel = wav_to_mel(wave).astype(np.float32)
             name = f"{file_index:05d}-{window:02d}.npz"
+            if wave.size < SEGMENT:
+                wave = np.pad(wave, (0, SEGMENT - wave.size))
+                mel = wav_to_mel(wave).astype(np.float32)
             atomic_savez(dest / name, wave=wave, mel=mel)
             written.append(name)
     atomic_write_json(marker, {"items": written, "segment": SEGMENT, "inputs": inputs})
@@ -105,7 +115,7 @@ class VocoderCache(Dataset):
         wave = payload["wave"]
         mel = payload["mel"]
         max_start = max(0, wave.shape[0] - self.segment)
-        start = 0 if max_start == 0 else int(np.random.randint(0, max_start + 1))
+        start = 0 if max_start == 0 else int(np.random.randint(0, max_start // HOP + 1)) * HOP
         wave = wave[start : start + self.segment]
         mel_start = start // HOP
         mel = mel[:, mel_start : mel_start + self.frames]

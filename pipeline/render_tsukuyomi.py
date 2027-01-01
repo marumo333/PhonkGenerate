@@ -15,6 +15,7 @@ from pipeline.loops import decode_mono, write_wav
 ALLOWED_SCORE_KINDS = {"self-made", "official-tsukuyomi-ust", "verified-original-pdmx"}
 TICKS_PER_QUARTER = 480
 RENDER_SR = 44100
+RENDER_PEAK = 0.95
 # 多音階と表情音の収録音。MIDI 番号。
 SOURCE_MIDI = {
     "_B3": 59,
@@ -171,6 +172,22 @@ def _suffix_of(alias: str) -> str:
     return ""
 
 
+def bank_morae(voicebank: Path, candidates: list[str], notes: range = range(60, 77)) -> list[str]:
+    """使う音域のどの音でも原音がある仮名だけを返す。"""
+    entries = load_oto(voicebank)
+    prefixes = load_prefix_map(voicebank / "prefix.map")
+    suffixes = {prefixes.get(note, "") for note in notes}
+    found = []
+    for lyric in candidates:
+        try:
+            for suffix in suffixes:
+                find_entry(entries, lyric, suffix)
+        except KeyError:
+            continue
+        found.append(lyric)
+    return found
+
+
 def find_entry(entries: dict[str, dict], lyric: str, suffix: str) -> dict:
     candidates = [lyric + suffix, lyric]
     if " " not in lyric and not lyric.startswith("- "):
@@ -231,6 +248,8 @@ def render_events(
     last_vowel: int | None = None
     cursor = 0
     lead = 0
+    # 歌う音ごとの (鳴り始め, 母音の始まり, 音符の終わり)。サンプル。
+    timing: list[list[int]] = []
     for event in events:
         duration = ticks_to_seconds(event["length"], tempo)
         note_samples = max(1, int(round(duration * sample_rate)))
@@ -254,6 +273,11 @@ def render_events(
                 start = min_start
         lead = max(lead, -start)
         placed.append((start, overlap, piece))
+        if event["lyric"] not in {"", "R"}:
+            # 次の音の先行発音は、前の音符の末尾を上書きする。聞こえる境界はそこになる。
+            if timing and last_vowel is not None:
+                timing[-1][2] = min(timing[-1][2], start)
+            timing.append([start, cursor, cursor + note_samples])
         last_vowel = cursor if event["lyric"] not in {"", "R"} else None
         cursor += note_samples
     mix = np.zeros(cursor + lead, dtype=np.float32)
@@ -271,6 +295,10 @@ def render_events(
             mix[start:end] = piece
     # 先頭の先行発音ぶんを残す。ラベル側で同じ長さを足す。
     render_events.lead_sec = lead / sample_rate  # type: ignore[attr-defined]
+    render_events.timing = [tuple((value + lead) / sample_rate for value in row) for row in timing]  # type: ignore[attr-defined]
+    peak = float(np.max(np.abs(mix))) if mix.size else 0.0
+    if peak > RENDER_PEAK:
+        mix = mix * (RENDER_PEAK / peak)
     return mix
 
 
@@ -282,8 +310,11 @@ def render_wav(ust_path: Path, wav_path: Path, voicebank: Path, score_kind: str 
     write_wav(wav_path, audio, RENDER_SR)
     labels = labels_from_ust(ust_path, score_kind)
     lead = float(getattr(render_events, "lead_sec", 0.0))
-    for label in labels["labels"]:
-        label["start_sec"] = float(label["start_sec"]) + lead
+    # 正解の区切りは、実際に聞こえる時刻にする。
+    for label, (onset, vowel, end) in zip(labels["labels"], render_events.timing):  # type: ignore[attr-defined]
+        label["start_sec"] = onset
+        label["vowel_sec"] = vowel
+        label["duration_sec"] = max(0.0, end - onset)
     labels["lead_sec"] = lead
     labels["duration_sec"] = audio.size / RENDER_SR
     labels["wav"] = str(wav_path)

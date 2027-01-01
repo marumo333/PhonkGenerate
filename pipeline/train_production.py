@@ -136,8 +136,9 @@ def train_stage1_chunk(
     chunk_steps: int = CHUNK_STEPS,
     container_started: float | None = None,
     dry_run: bool = False,
+    stretch: bool = True,
 ) -> dict:
-    """A100 の内側。格子とチェックポイントを読み、GPU の学習だけを行う。
+    """格子とチェックポイントを読み、学習だけを行う。stretch が偽なら chunk_steps だけ進める。
 
     再開は重みに記録したステップから行う。中断しても、状態の記録とずれて止まらない。
     """
@@ -166,7 +167,7 @@ def train_stage1_chunk(
             grids=grids,
         )
         ran += int(report["steps_ran"])
-        if dry_run or int(report["steps_ran"]) == 0 or time.time() >= deadline:
+        if dry_run or not stretch or int(report["steps_ran"]) == 0 or time.time() >= deadline:
             break
     wall = time.time() - began
     record_progress(progress_path(root, dry_run=dry_run), stage=1, steps_done=start + ran, wall_sec=wall)

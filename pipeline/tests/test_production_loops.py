@@ -52,5 +52,4 @@ class AcousticReadyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             missing = acoustic_missing(Path(tmp))
         self.assertTrue(missing)
-        self.assertTrue(any("段階 2" in item or "PDMX" in item for item in missing))
         self.assertTrue(any("つくよみ" in item or "段階 3" in item for item in missing))

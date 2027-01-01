@@ -9,3 +9,7 @@ bench/audiocpp/
 # 実在の曲の歌詞で測るときの手元専用ファイル。公開しない
 bench/phrases.local.json
 data-noncommercial/
+# 鍵を書いたファイルは入れない
+.env
+.env.*
+.modal.toml

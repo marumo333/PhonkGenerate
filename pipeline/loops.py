@@ -15,10 +15,13 @@ def decode_mono(path: Path, sample_rate: int = 22050) -> np.ndarray:
     """モノラルにする。wav は標準ライブラリで読み、それ以外は ffmpeg を使う。"""
     if path.suffix.lower() == ".wav":
         return _read_wav(path, sample_rate)
+    # mp3 は中身から別の形式と解釈させない。
+    forced = ["-f", "mp3"] if path.suffix.lower() == ".mp3" else []
     command = [
         "ffmpeg",
         "-v",
         "error",
+        *forced,
         "-i",
         str(path),
         "-ac",
@@ -48,11 +51,10 @@ def _read_wav(path: Path, sample_rate: int) -> np.ndarray:
     if channels > 1:
         pcm = pcm.reshape(-1, channels).mean(axis=1)
     if rate != sample_rate and pcm.size:
-        duration = pcm.size / rate
-        target = max(1, int(round(duration * sample_rate)))
-        source_x = np.linspace(0.0, 1.0, pcm.size, endpoint=False)
-        target_x = np.linspace(0.0, 1.0, target, endpoint=False)
-        pcm = np.interp(target_x, source_x, pcm).astype(np.float32)
+        # 折り返しを防ぐため、低域通過を掛けて標本化し直す。
+        import soxr
+
+        pcm = soxr.resample(pcm, rate, sample_rate).astype(np.float32)
     if pcm.size == 0:
         raise ValueError(f"音声が空: {path}")
     return pcm

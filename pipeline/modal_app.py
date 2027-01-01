@@ -6,7 +6,7 @@
 
 Freesound を取る prepare-stage1 は、Modal Secret `freesound` を読む。
 
-本学習は A100。起動の前に、手元で Lean と既知解答の試験を通す。
+本学習の GPU は production/gpu.json で決める。起動の前に、手元で Lean と既知解答の試験を通す。
 """
 from __future__ import annotations
 
@@ -29,12 +29,18 @@ LLM_EVAL_TIMEOUT = 1800
 # 見込みの秒。停止線の投影に使う。
 CHUNK_EXPECTED_SEC = 45 * 60 + 180
 DRY_CHUNK_EXPECTED_SEC = 600
+# パターンの段階は 1 回 200 ステップ、最大 40 回。歌唱の段階とボコーダは最大 60 回。
+PATTERN_CHUNK_STEPS = 200
+PATTERN_CHUNKS = 40
+GPU_CHUNKS = 60
+# 外側の制限は 24 時間。超える前に区切り、もう一度起動すると続きから始める。
+ORCHESTRATE_LIMIT_SEC = 22 * 60 * 60
 
 
 def _teacher_jsonl_name(name: str) -> str:
-    """教師ファイルは、ディレクトリを含まない JSONL 名だけを受ける。"""
+    """教師ファイルは、ディレクトリを含まない JSONL と実行記録の名前だけを受ける。"""
     base = Path(name).name
-    if base != name or not base.endswith(".jsonl"):
+    if base != name or not base.endswith((".jsonl", ".jsonl.run.json")):
         raise RuntimeError("教師ファイル名が不正")
     return base
 
@@ -43,14 +49,10 @@ app = modal.App("phonkgenerate-train")
 image = (
     modal.Image.debian_slim(python_version="3.13")
     .apt_install("ffmpeg", "g++")
-    .pip_install(
-        "torch==2.16.0",
-        "safetensors==0.7.0",
-        "transformers==4.57.6",
-        "huggingface-hub==0.36.0",
-        "tokenizers==0.22.1",
-    )
-    .pip_install_from_requirements("requirements.txt")
+    # torch は大きいので先の層にする。残りは sha256 で固定した lock から入れる。
+    # torch が要る依存は、この最初の層で torch==2.16.0 と一緒に入る。
+    .pip_install("torch==2.16.0")
+    .pip_install_from_requirements("requirements.lock", extra_options="--require-hashes --no-deps")
     .add_local_python_source("pipeline")
     # add_local_python_source は .py だけを載せる。スキーマと評価セットは明示する。
     .add_local_file("pipeline/song_plan_schema.json", "/root/pipeline/song_plan_schema.json")
@@ -70,8 +72,8 @@ freesound_secret = modal.Secret.from_name("freesound")
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=7200,
     volumes={"/data": commercial, "/nc": noncommercial},
     secrets=[freesound_secret],
@@ -100,8 +102,8 @@ def prepare_stage1() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=1800,
     volumes={"/data": commercial},
 )
@@ -117,8 +119,8 @@ def stage1_smoke() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=1800,
     volumes={"/data": commercial},
 )
@@ -149,29 +151,8 @@ def stage1_train(steps: int = 20) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    gpu="A100",
-    cpu=2.0,
-    memory=16384,
-    timeout=GPU_CHUNK_TIMEOUT,
-    volumes={"/data": commercial},
-)
-def train_stage1_chunk_a100() -> dict:
-    """内側。格子を読み、GPU の学習だけを行う。評価はしない。費用は外側が記録する。"""
-    import time
-
-    from pipeline.train_production import train_stage1_chunk
-
-    commercial.reload()
-    report = train_stage1_chunk(Path("/data"), container_started=time.time())
-    commercial.commit()
-    return report
-
-
-@app.function(
-    image=image,
-    scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=CPU_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -187,111 +168,9 @@ def stage1_cpu_prepare(dry_run: bool = False) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
-    timeout=CPU_TIMEOUT,
-    volumes={"/data": commercial},
-)
-def stage1_cpu_calibrate() -> dict:
-    from pipeline.train_production import calibrate_stage1_once
-
-    commercial.reload()
-    calibration = calibrate_stage1_once(Path("/data"))
-    commercial.commit()
-    return {"passed": calibration.get("passed"), "judged": calibration.get("judged"), "role": "judge-calibration"}
-
-
-@app.function(
-    image=image,
-    scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=8192,
-    timeout=CPU_TIMEOUT,
-    volumes={"/data": commercial},
-)
-def stage1_cpu_evaluate() -> dict:
-    """生成音声がまだ無いので、合格は付けない。参照校正はやり直さない。"""
-    commercial.reload()
-    generated = Path("/data/train/stage1/generated")
-    has_audio = generated.exists() and any(generated.glob("*.wav"))
-    return {"generated_audio": has_audio, "generated_ok": False}
-
-
-@app.function(
-    image=image,
-    scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
-    timeout=86400,
-    volumes={"/data": commercial},
-)
-def orchestrate_stage1(max_chunks: int = 20) -> dict:
-    """外側。CPU で校正し、A100 の塊を起動する。呼び出しの前に費用を予約する。"""
-    from pipeline.billing import CPU_RATE_2_8, CPU_RATE_2_16, BudgetExceeded, write_run_summary
-    from pipeline.cost import gpu_hour_rate
-    from pipeline.orchestrate import decide_after_chunk
-
-    root = Path("/data")
-    budget = _budget()
-    chunks = []
-    grids = calibration = None
-    decision = "continue"
-    try:
-        grids = budget.run(
-            "stage1_cpu_prepare", "cpu", rate=CPU_RATE_2_16, timeout_sec=CPU_TIMEOUT, call=stage1_cpu_prepare.remote
-        )
-        calibration = budget.run(
-            "stage1_cpu_calibrate", "cpu", rate=CPU_RATE_2_16, timeout_sec=CPU_TIMEOUT, call=stage1_cpu_calibrate.remote
-        )
-        for index in range(max_chunks):
-            budget.tick("orchestrate_stage1")
-            chunks.append(
-                budget.run(
-                    "train_stage1_chunk_a100",
-                    "gpu",
-                    rate=gpu_hour_rate("A100-40GB"),
-                    timeout_sec=GPU_CHUNK_TIMEOUT,
-                    expected_sec=CHUNK_EXPECTED_SEC,
-                    call=train_stage1_chunk_a100.remote,
-                )
-            )
-            generated = budget.run(
-                "stage1_cpu_evaluate", "cpu", rate=CPU_RATE_2_8, timeout_sec=CPU_TIMEOUT, call=stage1_cpu_evaluate.remote
-            )
-            decision = decide_after_chunk(
-                spent_usd=float(budget.status()["spent_usd"]),
-                generated_audio=bool(generated.get("generated_audio")),
-                generated_ok=bool(generated.get("generated_ok")),
-                chunks_done=index + 1,
-                max_chunks=max_chunks,
-            )
-            if decision != "continue":
-                break
-    except BudgetExceeded as error:
-        print(f"[費用] {error}", flush=True)
-        decision = "stop"
-    finally:
-        budget.tick("orchestrate_stage1")
-    summary = {
-        "decision": decision,
-        "chunks": chunks,
-        "grids": grids,
-        "calibration": calibration,
-        "passed": decision == "pass",
-        "status": "finished",
-    }
-    commercial.reload()
-    write_run_summary(root, summary)
-    commercial.commit()
-    return summary
-
-
-@app.function(
-    image=image,
-    scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=GPU_CHUNK_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -311,8 +190,8 @@ def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=8192,
+    cpu=(2.0, 2.0),
+    memory=(8192, 16384),
     timeout=CPU_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -329,6 +208,7 @@ def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
     decision = "stop" if spent >= STOP_USD or steps >= VOCODER_MAX_STEPS else "continue"
     return {
         "decision": decision,
+        "finished": steps >= VOCODER_MAX_STEPS,
         "steps_done": steps,
         "spent_usd": spent,
         "pitch": "生成歌声が無いので未測定",
@@ -340,8 +220,8 @@ def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=86400,
     volumes={"/data": commercial},
 )
@@ -387,45 +267,31 @@ def orchestrate_vocoder() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=7200,
     volumes={"/data": commercial},
 )
 def prepare_acoustic_data() -> dict:
-    """自作楽譜を書き、つくよみちゃん音源があればレンダリングする。足りないものは返す。"""
+    """自作楽譜を書き、つくよみちゃんで歌わせる。足りないものは返す。"""
     from pipeline.acoustic_data import acoustic_missing
-    from pipeline.download import download_tsukuyomi, tsukuyomi_voicebank
-    from pipeline.fsio import atomic_write_json
-    from pipeline.render_tsukuyomi import render_wav
-    from pipeline.scores_selfmade import write_self_made_scores
+    from pipeline.curriculum_data import prepare_singing
 
     commercial.reload()
-    scores = write_self_made_scores(Path("/data"))
-    rendered = 0
     try:
-        download_tsukuyomi(Path("/data"))
-        bank = tsukuyomi_voicebank(Path("/data"))
-        out = Path("/data/commercial/renders")
-        out.mkdir(parents=True, exist_ok=True)
-        for score in scores:
-            wav = out / (score.stem + ".wav")
-            labels = render_wav(score, wav, bank, "self-made")
-            atomic_write_json(wav.with_suffix(".labels.json"), labels)
-            rendered += 1
+        report = prepare_singing(Path("/data"), dry_run=False)
     except Exception as error:
-        commercial.commit()
-        return {"scores": len(scores), "rendered": rendered, "error": f"{type(error).__name__}: {error}", "missing": acoustic_missing(Path("/data"))}
+        report = {"error": f"{type(error).__name__}: {error}"}
     commercial.commit()
-    return {"scores": len(scores), "rendered": rendered, "missing": acoustic_missing(Path("/data"))}
+    return {**report, "missing": acoustic_missing(Path("/data"))}
 
 
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=GPU_CHUNK_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -444,8 +310,8 @@ def bench_a100() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=PREPARE_TIMEOUT,
     volumes={"/data": commercial, "/nc": noncommercial},
     secrets=[freesound_secret],
@@ -465,27 +331,23 @@ def prepare_curriculum_data(dry_run: bool = False) -> dict:
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A100",
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=GPU_CHUNK_TIMEOUT,
     volumes={"/data": commercial},
 )
 def train_curriculum_stage_a100(stage: int, dry_run: bool = False) -> dict:
+    """歌唱の段階 3 と 4 だけを GPU で学習する。"""
     import time
 
-    from pipeline.curriculum_train import train_acoustic_chunk, train_pattern_stage
-    from pipeline.train_production import train_stage1_chunk
+    from pipeline.curriculum_train import train_acoustic_chunk
 
+    if stage not in {3, 4}:
+        raise ValueError("歌唱の段階ではない")
     commercial.reload()
-    started = time.time()
-    if stage == 1:
-        report = train_stage1_chunk(Path("/data"), chunk_steps=2 if dry_run else 100, container_started=started, dry_run=dry_run)
-    elif stage in {2, 5}:
-        report = train_pattern_stage(
-            Path("/data"), stage, steps=2 if dry_run else 100, container_started=started, dry_run=dry_run
-        )
-    else:
-        report = train_acoustic_chunk(Path("/data"), steps=None, dry_run=dry_run, container_started=started)
+    report = train_acoustic_chunk(
+        Path("/data"), steps=None, dry_run=dry_run, container_started=time.time(), commit=commercial.commit
+    )
     commercial.commit()
     return report
 
@@ -493,8 +355,36 @@ def train_curriculum_stage_a100(stage: int, dry_run: bool = False) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(8192, 16384),
+    timeout=CPU_TIMEOUT,
+    volumes={"/data": commercial},
+)
+def train_pattern_cpu(stage: int, dry_run: bool = False) -> dict:
+    """段階 1、2、5 の小さなパターンモデル。短く進めて、そのつど外側が判定する。"""
+    import time
+
+    from pipeline.curriculum_train import train_pattern_stage
+    from pipeline.train_production import train_stage1_chunk
+
+    commercial.reload()
+    started = time.time()
+    steps = 2 if dry_run else PATTERN_CHUNK_STEPS
+    if stage == 1:
+        report = train_stage1_chunk(
+            Path("/data"), chunk_steps=steps, container_started=started, dry_run=dry_run, stretch=False
+        )
+    else:
+        report = train_pattern_stage(Path("/data"), stage, steps=steps, container_started=started, dry_run=dry_run)
+    commercial.commit()
+    return report
+
+
+@app.function(
+    image=image,
+    scaledown_window=SCALEDOWN_WINDOW_SEC,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=EVALUATE_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -510,8 +400,8 @@ def evaluate_curriculum_stage(stage: int, dry_run: bool = False) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=86400,
     volumes={"/data": commercial},
 )
@@ -524,8 +414,10 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
         write_run_summary,
     )
     from pipeline.cost import gpu_hour_rate
-    from pipeline.curriculum_run import run_curriculum
+    from pipeline.curriculum_run import PATTERN_STAGES, run_curriculum
+    from pipeline.fsio import atomic_write_json
     from pipeline.gpu_config import load_gpu_choice
+    from pipeline.paths import passed_path
 
     root = Path("/data")
     budget = _budget()
@@ -551,13 +443,35 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
     def cpu_call(name: str, rate: float, timeout: int, fn, *args):
         return budget.run(name, "cpu", rate=rate, timeout_sec=timeout, call=lambda: fn.remote(*args))
 
+    began = time.time()
+
+    def load_passed() -> set:
+        commercial.reload()
+        path = passed_path(root, dry_run=dry_run)
+        # 乾式は毎回、全部の段階を通す。
+        if dry_run or not path.exists():
+            return set()
+        return set(json.loads(path.read_text(encoding="utf-8"))["passed"])
+
+    def mark(name) -> None:
+        if dry_run:
+            return
+        done = load_passed() | {name}
+        atomic_write_json(passed_path(root, dry_run=dry_run), {"passed": sorted(done, key=str)})
+        commercial.commit()
+
     def before_chunk() -> bool:
+        if time.time() - began > ORCHESTRATE_LIMIT_SEC:
+            print("[進行] 外側の制限時間が近いので区切る。もう一度起動すると続きから始める", flush=True)
+            return False
         budget.tick("orchestrate_curriculum")
         status = budget.status()
         persist({"status": "running", "dry_run": dry_run, "budget": status})
         return float(status["spent_usd"]) < float(status["stop_usd"])
 
     def train_stage(stage: int, dry: bool):
+        if stage in PATTERN_STAGES:
+            return cpu_call("train_pattern_cpu", CPU_RATE_2_8, CPU_TIMEOUT, train_pattern_cpu, stage, dry)
         return gpu_call("train_curriculum_stage_a100", train_curriculum_stage_a100, stage, dry)
 
     def evaluate(stage: int, dry: bool):
@@ -586,7 +500,10 @@ def orchestrate_curriculum(dry_run: bool = False) -> dict:
             train_vocoder=train_vocoder,
             evaluate_vocoder=evaluate_vocoder,
             dry_run=dry_run,
-            max_chunks=1 if dry_run else 20,
+            max_chunks=1 if dry_run else GPU_CHUNKS,
+            pattern_chunks=1 if dry_run else PATTERN_CHUNKS,
+            passed=load_passed(),
+            mark=mark,
             before_chunk=before_chunk,
         )
     except BudgetExceeded as error:
@@ -617,27 +534,27 @@ def _bench_gpu_body(gpu_name: str) -> dict:
     return report
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-40GB", cpu=2.0, memory=16384, timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-40GB", cpu=(2.0, 2.0), memory=(16384, 32768), timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
 def bench_gpu_a100_40() -> dict:
     return _bench_gpu_body("A100-40GB")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-80GB", cpu=2.0, memory=16384, timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A100-80GB", cpu=(2.0, 2.0), memory=(16384, 32768), timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
 def bench_gpu_a100_80() -> dict:
     return _bench_gpu_body("A100-80GB")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="H100", cpu=2.0, memory=16384, timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="H100", cpu=(2.0, 2.0), memory=(16384, 32768), timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
 def bench_gpu_h100() -> dict:
     return _bench_gpu_body("H100")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="L40S", cpu=2.0, memory=16384, timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="L40S", cpu=(2.0, 2.0), memory=(16384, 32768), timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
 def bench_gpu_l40s() -> dict:
     return _bench_gpu_body("L40S")
 
 
-@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A10", cpu=2.0, memory=16384, timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
+@app.function(image=image, scaledown_window=SCALEDOWN_WINDOW_SEC, gpu="A10", cpu=(2.0, 2.0), memory=(16384, 32768), timeout=BENCH_TIMEOUT, volumes={"/data": commercial})
 def bench_gpu_a10() -> dict:
     return _bench_gpu_body("A10")
 
@@ -645,8 +562,8 @@ def bench_gpu_a10() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=7200,
     volumes={"/data": commercial},
 )
@@ -701,8 +618,8 @@ def _read_rows(path: Path) -> list[dict]:
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="H100",
-    cpu=2.0,
-    memory=32768,
+    cpu=(2.0, 2.0),
+    memory=(32768, 65536),
     timeout=LLM_LORA_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -730,8 +647,8 @@ def llm_lora_h100(steps: int = 10, dry: bool = True) -> dict:
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
     gpu="A10",
-    cpu=2.0,
-    memory=16384,
+    cpu=(2.0, 2.0),
+    memory=(16384, 32768),
     timeout=LLM_EVAL_TIMEOUT,
     volumes={"/data": commercial},
 )
@@ -744,6 +661,7 @@ def llm_eval_gpu(limit: int = 10, dry: bool = True) -> dict:
     from pipeline.llm.eval import evaluate_items, write_eval
     from pipeline.llm.lora_train import BASELINE, CANDIDATES, split_by_plan
     from pipeline.llm.predict import FEWSHOT, transformers_predictor
+    from pipeline.llm.revisions import pinned_revision
     from pipeline.llm.tokenizer import load_candidate_tokenizer
 
     commercial.reload()
@@ -756,7 +674,11 @@ def llm_eval_gpu(limit: int = 10, dry: bool = True) -> dict:
     reports = {}
     for name, source, model_id, shots in targets:
         tokenizer = load_candidate_tokenizer(model_id)
-        model = AutoModelForCausalLM.from_pretrained(source, torch_dtype=torch.bfloat16).to("cuda").eval()
+        # 基準は Hub の固定したコミット、A と B は学習して書き出したフォルダ。
+        pin = {"revision": pinned_revision(model_id, Path("/data"))} if source == model_id else {}
+        model = AutoModelForCausalLM.from_pretrained(
+            source, use_safetensors=True, torch_dtype=torch.bfloat16, **pin
+        ).to("cuda").eval()
         report = evaluate_items(items, predict=transformers_predictor(model, tokenizer, examples=shots))
         report.update({"candidate": name, "model": source})
         write_eval(root / f"eval-report{suffix}-{name}.json", report)
@@ -770,8 +692,8 @@ def llm_eval_gpu(limit: int = 10, dry: bool = True) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=8192,
+    cpu=(2.0, 2.0),
+    memory=(8192, 16384),
     timeout=1800,
     volumes={"/data": commercial},
 )
@@ -827,15 +749,16 @@ def _write_teacher_inputs(plans_text: str, teacher_files: dict) -> tuple[Path, P
     plans_path = teacher_dir / "plans.in"
     plans_path.write_text(plans_text, encoding="utf-8")
     for name, text in teacher_files.items():
-        (teacher_dir / _teacher_jsonl_name(name)).write_text(text, encoding="utf-8")
+        # 実行記録の sha256 と合うように、改行を変えずに書く。
+        (teacher_dir / _teacher_jsonl_name(name)).write_bytes(text.encode("utf-8"))
     return plans_path, teacher_dir
 
 
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=14400,
     volumes={"/data": commercial},
 )
@@ -904,8 +827,8 @@ def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=2.0,
-    memory=8192,
+    cpu=(2.0, 2.0),
+    memory=(8192, 16384),
     timeout=3600,
     volumes={"/data": commercial},
 )
@@ -922,8 +845,8 @@ def llm_ingest_remote(plans_text: str, teacher_files: dict) -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=3600,
     volumes={"/data": commercial},
 )
@@ -941,8 +864,8 @@ def llm_gen() -> dict:
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=7200,
     volumes={"/data": commercial},
 )
@@ -992,8 +915,8 @@ def _budget():
 @app.function(
     image=image,
     scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=1.0,
-    memory=4096,
+    cpu=(1.0, 1.0),
+    memory=(4096, 8192),
     timeout=43200,
     volumes={"/data": commercial},
 )
@@ -1022,7 +945,6 @@ def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher
     from pipeline.production import run_preflight
 
     orchestrators = {
-        "train-stage1-a100": lambda: orchestrate_stage1.remote(),
         "train-vocoder-a100": lambda: orchestrate_vocoder.remote(),
         "bench-gpus": lambda: bench_gpus.remote(),
         "run-curriculum-dry": lambda: orchestrate_curriculum.remote(True),
@@ -1046,7 +968,8 @@ def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher
         if not plans or not teacher_dir:
             raise SystemExit(f"{action} に教師を渡すときは --plans と --teacher-dir が要る")
         plans_text = Path(plans).read_text(encoding="utf-8")
-        uploaded = {path.name: path.read_text(encoding="utf-8") for path in sorted(Path(teacher_dir).glob("*.jsonl"))}
+        files = [*Path(teacher_dir).glob("*.jsonl"), *Path(teacher_dir).glob("*.jsonl.run.json")]
+        uploaded = {path.name: path.read_bytes().decode("utf-8") for path in sorted(files)}
         if not uploaded:
             raise SystemExit("teacher-dir に JSONL が無い")
     if action == "llm-dry":

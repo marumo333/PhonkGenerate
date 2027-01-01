@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 from pipeline.llm.dataset import eval_prompts, load_eval_items, write_dataset
-from pipeline.llm.ingest import TEACHER_LICENSE, TEACHER_MODEL, TEACHER_TERMS, ingest_teacher
+from pipeline.manifest import sha256_file
+from pipeline.llm.ingest import check_run_record, ingest_teacher, run_record_path
 from pipeline.llm.plans import export_plans
 from pipeline.llm.eval import evaluate_items, intent_pass
 from pipeline.llm.estimate import estimate_real_run
@@ -116,19 +117,45 @@ class IngestTest(unittest.TestCase):
                             {"style": "detailed", "text": f"BPMは{plan['bpm']}でキーは{plan['key']}の曲"},
                         ],
                         "lyrics": lyrics,
-                        "teacher": {"model": TEACHER_MODEL, "weights_license": TEACHER_LICENSE, "terms": TEACHER_TERMS},
                     }
                 )
             (teacher_dir / "batch-000.jsonl").write_text(
                 "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
                 encoding="utf-8",
             )
+            write_run_record(teacher_dir / "batch-000.jsonl")
             manifest = ingest_teacher(root, plans_path=plans_path, teacher_dir=teacher_dir, seed=3)
-        self.assertEqual(manifest["teacher"]["model"], TEACHER_MODEL)
+        self.assertEqual(manifest["teacher"]["runs"][0]["route"], "modal-self-host")
         self.assertEqual(manifest["teacher"]["weights_license"], "MIT")
         self.assertFalse(manifest["modal_teacher_default"])
         self.assertTrue(manifest["eval_disjoint"])
         self.assertGreater(manifest["train_pairs"], 0)
+
+
+class RunRecordTest(unittest.TestCase):
+    def test_teacher_file_needs_a_matching_run_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "batch-000.jsonl"
+            path.write_text("{}\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "実行記録が無い"):
+                check_run_record(path)
+            write_run_record(path, model="grok-4")
+            with self.assertRaisesRegex(RuntimeError, "DeepSeek ではない"):
+                check_run_record(path)
+            write_run_record(path, route="cli-agent")
+            with self.assertRaisesRegex(RuntimeError, "実行経路"):
+                check_run_record(path)
+            write_run_record(path)
+            path.write_text("{} \n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "内容が違う"):
+                check_run_record(path)
+            write_run_record(path)
+            self.assertEqual(check_run_record(path)["file"], "batch-000.jsonl")
+
+
+def write_run_record(path: Path, *, model: str = "deepseek-ai/test", route: str = "modal-self-host") -> None:
+    record = {"model": model, "route": route, "sha256": sha256_file(path)}
+    run_record_path(path).write_text(json.dumps(record), encoding="utf-8")
 
 
 class EstimateTest(unittest.TestCase):

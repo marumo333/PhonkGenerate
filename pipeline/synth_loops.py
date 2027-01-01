@@ -50,6 +50,9 @@ def render_loop(bpm: float, style: str, *, bars: int = BARS, sample_rate: int = 
         if style == "brazilian-funk" and index % 8 in {3, 6}:
             length = min(int(0.05 * sample_rate), samples - start)
             audio[start : start + length] += 0.22 * _burst(length, 70.0, 30.0, sample_rate)
+        if style == "bright-jpop" and index % 8 == 4:
+            length = min(int(0.05 * sample_rate), samples - start)
+            audio[start : start + length] += 0.3 * _burst(length, 400.0, 40.0, sample_rate)
         if index % 2 == 1:
             length = min(int(0.015 * sample_rate), samples - start)
             audio[start : start + length] += 0.06 * _burst(length, 6000.0, 90.0, sample_rate)
