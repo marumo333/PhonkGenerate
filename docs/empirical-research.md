@@ -6,7 +6,8 @@
 目標: [project-goals.md](project-goals.md)  
 データセット調査: [research/datasets.md](research/datasets.md)  
 サンプル調査: [research/samples.md](research/samples.md)  
-Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)
+Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)  
+学習計画: [training-plan.md](training-plan.md)
 
 ## 手順
 
@@ -152,6 +153,22 @@ Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)
   - ループの出典と、NCS、Pixabay、LANDR、BandLab Sounds、Splice、Looperman を避ける理由は [research/samples.md](research/samples.md) と [research/phonk-sources.md](research/phonk-sources.md)。権利未処理の 90 年代 Memphis ボーカルサンプルは使わない。
 - 限界: この差し替えは測定値ではない。各段階の品質は未測定。Freesound の生成 AI 設定は、学習前に音ごとに確認する。
 - 判定: 修正して採用。
+
+### 2027-01-01 14:54 JST Modal での学習計画
+
+- 問い: 16GB の Mac で推論するモデルを、どこで学習し、どの GPU を本線にするか。
+- 原則: 最初から推論できる大きさにする。測ってから決める。使えるデータだけで学習する。
+- 指標: 学習の時間と費用。Mac での推論は [project-goals.md](project-goals.md)。時間と費用はまだ測っていない。
+- 条件: 利用者の決定（2027-01-01 14:54 JST）。料金は同日に https://modal.com/pricing で確認した参照価格。試行も本学習も、まだ走らせていない。本文は [training-plan.md](training-plan.md)。
+- 結果:
+  - 学習は Modal の PyTorch。重みは safetensors で書き出し、同じ構造を MLX で実装し直して載せる。推論は 16GB の M5 Mac。
+  - 本線の GPU は A100 40GB。本学習の前に A100、H100、L4 で 10 分ずつ試し、1 ステップの実時間を測ってから時間と費用を計算し直す。試行は月額無料クレジット 30 ドルの範囲。
+  - 本学習の見積もりは、およそ 50M の音響モデルと BigVGAN（MIT）の微調整で、16〜39 時間、35〜85 ドル。見積もりであり未測定。
+  - H100 は A100 のおよそ 1.96 倍の価格なので、2 倍より速いときだけ安い。50M は H100 を使い切れないことが多い、という一般的な見込みは未測定。L4 は時間を急がないとき安くなり得る。判断は試行のあと。
+  - 手元の M5 学習は A100 よりおよそ 3〜10 倍遅い見込み。Mac は小さな試験と MLX 変換の確認に使う。
+  - OpenVPI の事前学習済み NSF-HiFiGAN は非商用なので、商用系統は BigVGAN（MIT）を使う。商用 Volume には商用可能なデータだけを上げ、非商用のデータとチェックポイントは別 Volume に置く。実行前に Modal の予算上限を設定する。
+- 限界: 試行前の時間と費用は見積もり。DiffSinger、HiFi-GAN の公開値は他環境の数字で、このプロジェクトの測定ではない。予算上限の金額と Volume 名は TBD。
+- 判定: 採用（学習の置き場と、試行してから本学習する順として）。本線 GPU の最終判断は試行後。
 
 ### 未着手 推論エンジンの比較
 
