@@ -94,12 +94,32 @@
 - 限界: 「Mac」欄は保存と短い前処理の見積もりで、実機測定ではない。16GB での本格学習可否は示していない。品質は未測定。unverified の項目は未確認。
 - 判定: 採用（データの候補とカリキュラムの順として）。各段階の品質合格線は TBD。
 
+### 2027-01-01 推論エンジンを MLX にする
+
+- 問い: 16GB ユニファイドメモリの Mac（M5）で、推論エンジンの本線を何にするか。
+- 原則: 最初から推論できる大きさにする。測ってから決める。
+- 指標: Mac での推論時間、ピークメモリ。品質の合格線は [project-goals.md](project-goals.md)。
+- 条件: 利用者の決定。MLX と C++ の実測比較はまだしていない。
+- 結果: 本線は Apple の MLX。C++（ggml / audio.cpp 系）は後の最適化段階とし、MLX 版が目標を満たし、計測でボトルネックが出てから入る。構成、量子化の段階、メモリ方針は [architecture.md](architecture.md)。
+- 限界: この決定は測定値ではない。パラメータ数、ピークメモリ、推論時間は未測定。MLX の対応範囲は 2027-01-01 時点の MLX 0.33.0 文書による。
+- 判定: 採用。
+
+出典:
+
+- MLX: https://ml-explore.github.io/mlx/build/html/index.html
+- `mlx.nn.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html
+- `mlx.core.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.quantize.html
+- Memory Management: https://ml-explore.github.io/mlx/build/html/python/memory_management.html
+- Lazy Evaluation: https://ml-explore.github.io/mlx/build/html/usage/lazy_evaluation.html
+- Unified Memory: https://ml-explore.github.io/mlx/build/html/usage/unified_memory.html
+- Data Types: https://ml-explore.github.io/mlx/build/html/python/data_types.html
+
 ### 未着手 推論エンジンの比較
 
 - 問い: Mac 16GB で、MLX と C++（ggml / audio.cpp 系）のどちらが目標を満たすか。
 - 原則: 最初から推論できる大きさにする。測ってから決める。
 - 指標: Mac での推論時間、ピークメモリ。
-- 条件: 重みができてから比較する。エンジン実装は重みより後。
+- 条件: 2027-01-01 に本線を MLX と決めた。C++ との比較は、後の最適化段階の入口条件を満たしてから行う。
 - 結果: 未測定。
 - 判定: 保留。
 
