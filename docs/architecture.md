@@ -229,7 +229,7 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | 曲プランの意図検査 | pytest-bdd 9.0.1。CI は偽バックエンド。MLX バックエンドは TODO |
 | 音響モデルの種類と大きさ | 内部構造は未決定。本学習の見積もり対象はおよそ 50M。メモリ目標はおよそ 0.5〜1GB |
 | パターンモデルの種類 | 未決定（メモリ目標は 0.5GB 以下） |
-| ボコーダの種類 | 商用系統は BigVGAN（MIT）。候補は v2 44.1 kHz large、base 24 kHz official、base 44.1 kHz adapted。85 ドルに収まる組み合わせだけから選ぶ。最終選択は未決定。量子化しない。OpenVPI の NSF-HiFiGAN は非商用のため商用系統では使わない |
+| ボコーダの種類 | 商用系統は BigVGAN（MIT）。候補は v2 44.1 kHz large、base 24 kHz official、base 44.1 kHz adapted。85 ドルに収まる組み合わせだけから選ぶ。費用の範囲は [training-plan.md](training-plan.md)。最終選択は未決定。量子化しない。OpenVPI の NSF-HiFiGAN は非商用のため商用系統では使わない |
 | サンプル／DSP レンダラの実装 | 未決定。出典は [research/samples.md](research/samples.md) |
 | 歌詞エンコーダ用 LLM を別に使うか | 未決定。曲プラン用 LLM を使うことは決定 |
 | 量子化 | 段階は決定。参照を fp16 にするか bf16 にするか、group size、部品ごとの適用は TBD。音響は fp16 のあと 8-bit を確かめる。ボコーダは量子化しない。LLM は 4-bit が目標 |
