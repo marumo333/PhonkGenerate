@@ -167,6 +167,8 @@ def write_run_record(
     path: Path, *, model: str = "deepseek-ai/DeepSeek-V4.1-Flash", route: str = "modal-self-host", terms: dict | None = None
 ) -> None:
     record = {"model": model, "route": route, "sha256": sha256_file(path), **({"terms": terms} if terms else {})}
+    if route == "deepseek-official-api":
+        record |= {"version_at_check": "DeepSeek-V4.1-Flash-1214", "response_models": ["deepseek-flash"]}
     run_record_path(path).write_text(json.dumps(record), encoding="utf-8")
 
 

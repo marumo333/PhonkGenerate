@@ -87,7 +87,7 @@ CC BY 4.0 https://doi.org/10.5281/zenodo.15571083
 
 ## 言語モデルの教師データ
 
-曲プラン LLM の学習データ（依頼文と歌詞）は、DeepSeek V4.1 Flash（重みは MIT）で作る。Claude、Gemini、Grok の出力は、学習データに使わない。各社の規約に触れる。Claude Code が書いてよいのはコードと文書だけで、歌詞や依頼文の学習データは書かない。教師は DeepSeek V4.1 Flash の版名だけを受ける。生成は DeepSeek の公式 API を使う。[API の規約](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) 4.2 は、出力を他のモデルの学習に使うことを認めている（2027-01-01 に確認）。確かめた日と URL は実行記録に書く。API へ送るのは指示書とプランだけで、個人の情報は含まない。
+曲プラン LLM の学習データ（依頼文と歌詞）は、DeepSeek V4.1 Flash（重みは MIT）で作る。Claude、Gemini、Grok の出力は、学習データに使わない。各社の規約に触れる。Claude Code が書いてよいのはコードと文書だけで、歌詞や依頼文の学習データは書かない。教師は DeepSeek V4.1 Flash だけを受ける。版名の入ったモデル名を受け、公式 API の経路では `deepseek-flash` の名前も、生成の日に確かめた版名を記録した場合に受ける。生成は DeepSeek の公式 API を使う。[API の規約](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) 4.2 は、出力を他のモデルの学習に使うことを認めている（2027-01-01 に確認）。確かめた日と URL は実行記録に書く。API へ送るのは指示書とプランだけで、個人の情報は含まない。
 
 ## 別の道
 

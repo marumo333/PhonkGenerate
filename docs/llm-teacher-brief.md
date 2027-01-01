@@ -1,10 +1,10 @@
 # 曲プラン教師への指示
 
-この文書は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。MIT の重みを Modal で自分で動かす。教師は DeepSeek V4.1 Flash の版名だけを受ける。公式 API を使うなら、出力を学習に使ってよいことを、先に規約で確かめる。
+この文書の「手順」より前は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。
 
 Claude、Gemini、Grok の出力は、LLM の学習データに使わない。各社の規約に触れる。コーディング用のエージェントに歌詞や依頼文を書かせて、教師データにしない。
 
-入力は `plans.jsonl`。各行は `plan_id` と `plan`。プランに仮の歌詞は入っていない。出力は JSONL。1 ファイルあたりプラン 250 件。
+入力は `plans.jsonl`。各行は `plan_id` と `plan`。プランに仮の歌詞は入っていない。
 
 ## 依頼文
 
@@ -51,17 +51,24 @@ python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20
 
 2. 公式 API で生成する。手元で実行し、鍵は環境変数 `DEEPSEEK_API_KEY` からだけ読む。
 
+始める前に 2 つ確かめる。
+
+- [更新の記録](https://api-docs.deepseek.com/updates.md)と[料金表](https://api-docs.deepseek.com/quick_start/pricing.md)で、`deepseek-flash` が指す版。DeepSeek V4.1 Flash でなければ生成しない。版名を `--model-version` に渡す。料金が `generate.py` の値より高ければ、値を直してから使う。
+- 曲プラン LLM の台帳の `spent_usd`。`modal volume get phonkgenerate-commercial production/llm-ledger.json -` で見る。台帳がまだ無ければ 0。
+
 ```bash
-python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher
+python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher --llm-spent-usd 0 --model-version DeepSeek-V4.1-Flash-1214
 ```
 
-`pipeline/llm/generate.py` は、この文書の「手順」より前を指示として渡し、プラン 5 件を 1 回で頼む。250 件ごとに JSONL を 1 つ書き、実行記録 `<ファイル名>.run.json` を隣に置く。教師の出力の中の自己申告は、出所の証拠にしない。途中で止まったら、同じコマンドで続きから作る。費用はピーク料金で数え、`--max-usd`（既定 6 ドル。出力先ごと）を超える前に止まる。試作は `--limit 250` と、別の `--out` を使う。
+`pipeline/llm/generate.py` は、この文書の「手順」より前を指示として渡し、プラン 5 件を 1 回で頼む。250 件ごとに JSONL を 1 つ書き、実行記録 `<ファイル名>.run.json` を隣に置く。途中で止まったら、同じコマンドで続きから作る。試作は `--limit 250` と、別の `--out` を使う。
+
+費用はピーク料金で数える。生成費の通算は 6 ドルまでで、台帳の支出と合わせて 12 ドルを超える依頼は送らない。通算は `~/.phonkgenerate/teacher-spend.json` に残し、出力先を変えても引き継ぐ。このファイルは消さない。`llm-dry`、`llm-ingest` などの LLM の操作は、この記録を読んで生成費を台帳に足すので、生成した機械で実行する。
 
 ```json
-{"model":"deepseek-flash","route":"deepseek-official-api","sha256":"<JSONL の sha256>","terms":{"checked_on":"2027-01-01","url":"https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"},"version_at_check":"DeepSeek-V4.1-Flash-1214","spend_id":"<支出の番号>","spent_usd_total":1.23}
+{"model":"deepseek-flash","route":"deepseek-official-api","sha256":"<JSONL の sha256>","terms":{"checked_on":"2027-01-01","url":"https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"},"version_at_check":"DeepSeek-V4.1-Flash-1214","response_models":["deepseek-flash"]}
 ```
 
-公式 API は版を指定できず、`deepseek-flash` の名前で呼ぶ。この名前は公式 API の経路でだけ受ける。自前ホストの `route` は `modal-self-host` で、版名の入ったモデル名を書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。
+公式 API は版を指定できず、`deepseek-flash` の名前で呼ぶ。この名前は公式 API の経路でだけ受け、生成の日に確かめた版名と、応答のモデル名も検査する。自前ホストの `route` は `modal-self-host` で、版名の入ったモデル名を書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。教師の出力の中の自己申告は、出所の証拠にしない。
 
 3. 取り込む。乾式で教師データを使うときは次。
 

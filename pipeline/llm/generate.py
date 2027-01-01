@@ -1,16 +1,20 @@
 """DeepSeek の公式 API で教師データを作る。手元で実行し、生成の実行記録を隣に書く。
 
-    DEEPSEEK_API_KEY=... python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher
+    DEEPSEEK_API_KEY=... python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl \
+        --out /tmp/llm-teacher --llm-spent-usd 0 --model-version DeepSeek-V4.1-Flash-1214
 
 鍵は環境変数からだけ読み、表示もファイルへの書き込みもしない。費用はピーク料金で数え、
---max-usd を超える前に止める。途中で止まったら、同じコマンドで続きから作る。
+支払う前に、生成の上限と曲プラン LLM の枠の残りを超えないかを見る。
+途中で止まったら、同じコマンドで続きから作る。
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -20,14 +24,18 @@ import urllib.error
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.fsio import atomic_write_json, atomic_write_text
+from pipeline.llm.estimate import LLM_STOP_USD
 from pipeline.llm.ingest import (
     API_MODEL,
+    TEACHER_MODEL,
     TERMS_CHECKED_ON,
     TERMS_URL,
+    api_model_ok,
     load_plans,
     parse_record,
     run_record_path,
@@ -40,14 +48,15 @@ BRIEF = Path(__file__).resolve().parents[2] / "docs" / "llm-teacher-brief.md"
 USD_PER_M_MISS = 0.30
 USD_PER_M_HIT = 0.006
 USD_PER_M_OUTPUT = 1.20
-VERSION_AT_CHECK = "DeepSeek-V4.1-Flash-1214"
 PLANS_PER_FILE = 250
 PLANS_PER_REQUEST = 5
 MAX_TOKENS = 8000
 WORKERS = 8
 RETRIES = 4
 RETRY_STATUS = {429, 500, 502, 503, 504}
-DEFAULT_MAX_USD = 6.0
+# 教師の生成に使える合計。出力先を変えても、同じ記録で通算する。
+TEACHER_CAP_USD = 6.0
+SPEND_PATH = Path.home() / ".phonkgenerate" / "teacher-spend.json"
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{8,200}")
 
 
@@ -86,17 +95,43 @@ def worst_usd(body: bytes) -> float:
     return (len(body) * USD_PER_M_MISS + MAX_TOKENS * USD_PER_M_OUTPUT) / 1_000_000
 
 
+def read_spend(path: Path = SPEND_PATH) -> dict | None:
+    """これまでの生成費。取り置いたまま終わった分も数える。記録が無ければ None。"""
+    if not path.exists():
+        return None
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    return {"id": str(saved["id"]), "usd": float(saved["usd"]) + float(saved["held_usd"])}
+
+
+def allowance(used: float, llm_spent: float) -> float:
+    """生成費の通算がここを超えないようにする。"""
+    if not (math.isfinite(llm_spent) and llm_spent >= 0):
+        raise RuntimeError("--llm-spent-usd は 0 以上の数にする")
+    return min(TEACHER_CAP_USD, used + LLM_STOP_USD - llm_spent)
+
+
+@contextmanager
+def only_one(path: Path):
+    """支出の記録を、同時に 2 つの生成で書かない。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("別の生成が動いている") from None
+        yield
+
+
 class Spend:
     """送る前に最大の額を取り置き、返ってきたら実際の額に直す。"""
 
     def __init__(self, path: Path, max_usd: float):
         self.path = path
         self.max_usd = max_usd
-        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        saved = read_spend(path) or {"id": uuid.uuid4().hex, "usd": 0.0}
         # 取り込みで同じ支出を 2 回数えないための番号。
-        self.id = str(saved.get("id") or uuid.uuid4().hex)
-        # 取り置いたまま終わった分は、使ったものとして数える。
-        self.used = float(saved.get("usd") or 0.0) + float(saved.get("held_usd") or 0.0)
+        self.id = saved["id"]
+        self.used = saved["usd"]
         self.held = 0.0
         self.lock = threading.Lock()
 
@@ -107,7 +142,7 @@ class Spend:
         with self.lock:
             if self.used + self.held + usd > self.max_usd:
                 raise SpendLimit(
-                    f"費用の上限 {self.max_usd:.2f} ドルに達する。使った分 {self.used:.2f} ドル。--max-usd を確かめる"
+                    f"生成費の上限 {self.max_usd:.2f} ドルに達する。これまでの分 {self.used:.2f} ドル"
                 )
             self.held += usd
             self._save()
@@ -174,6 +209,11 @@ def _items(payload: dict, wanted: set[str]) -> list[dict]:
     for item in items if isinstance(items, list) else []:
         plan_id = item.get("plan_id") if isinstance(item, dict) else None
         if isinstance(plan_id, str) and plan_id in wanted:
+            try:
+                # 対にならないサロゲートは書けない。その項目だけ捨てて、頼み直す。
+                json.dumps(item, ensure_ascii=False).encode("utf-8")
+            except UnicodeEncodeError:
+                continue
             found[plan_id] = item
     return list(found.values())
 
@@ -186,7 +226,14 @@ def _done_ids(part: Path) -> set[str]:
 
 
 def generate_file(
-    path: Path, plans: list[tuple[str, dict]], *, key: str, spend: Spend, system: str, send=_send
+    path: Path,
+    plans: list[tuple[str, dict]],
+    *,
+    key: str,
+    spend: Spend,
+    system: str,
+    model_version: str,
+    send=_send,
 ) -> bool:
     """1 ファイルぶんを作る。済んでいれば False。"""
     digest = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -197,16 +244,18 @@ def generate_file(
             raise RuntimeError(f"別の曲プランから作った出力がある。--out を変える: {path.name}")
         return False
     part = path.with_name(f"{path.name}.{digest[:12]}.part")
-    models: set[str] = set()
+    # 応答したモデル名は、続きから作るときのために残す。
+    models_path = part.with_name(part.name + ".models")
     lock = threading.Lock()
 
     def run(batch):
         items, model = request_batch(batch, key=key, spend=spend, system=system, send=send)
         # 別のモデルが答えたら、教師データに混ぜない。
-        if not model.startswith("deepseek") or "flash" not in model:
-            raise RuntimeError(f"応答のモデルが DeepSeek の Flash ではない: {model[:80]}")
+        if not api_model_ok(model):
+            raise RuntimeError(f"応答のモデルが DeepSeek V4.1 Flash ではない: {model[:80]!r}")
         with lock:
-            models.add(model)
+            with models_path.open("a", encoding="utf-8") as handle:
+                handle.write(model + "\n")
             with part.open("a", encoding="utf-8") as handle:
                 handle.write("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items))
 
@@ -228,14 +277,13 @@ def generate_file(
             "sha256": sha256_file(path),
             "plans_sha256": digest,
             "terms": {"checked_on": TERMS_CHECKED_ON, "url": TERMS_URL},
-            "version_at_check": VERSION_AT_CHECK,
-            "response_models": sorted(models),
+            "version_at_check": model_version,
+            "response_models": sorted(set(models_path.read_text(encoding="utf-8").split())),
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "spend_id": spend.id,
-            "spent_usd_total": round(spend.used, 4),
         },
     )
     part.unlink()
+    models_path.unlink()
     return True
 
 
@@ -243,26 +291,33 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="DeepSeek の公式 API で教師データを作る")
     parser.add_argument("--plans", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD)
+    parser.add_argument("--llm-spent-usd", type=float, required=True, help="曲プラン LLM の台帳の spent_usd。台帳が無ければ 0")
+    parser.add_argument("--model-version", required=True, help="生成する日に料金表で確かめた deepseek-flash の版名")
     parser.add_argument("--limit", type=int, help="先頭からこの件数だけ作る。試作に使う")
     args = parser.parse_args(argv)
+    if not TEACHER_MODEL.fullmatch(args.model_version):
+        raise RuntimeError("deepseek-flash の指す版が DeepSeek V4.1 Flash でなければ、生成しない")
     key = api_key()
     plans = list(load_plans(args.plans).items())[: args.limit]
     if not plans:
         raise RuntimeError("プランが無い")
     args.out.mkdir(parents=True, exist_ok=True)
-    spend = Spend(args.out / "spend.json", args.max_usd)
     system = system_prompt()
-    for start in range(0, len(plans), PLANS_PER_FILE):
-        chunk = plans[start : start + PLANS_PER_FILE]
-        # 試作の短いファイルと、本番の 250 件のファイルを取り違えない。
-        path = args.out / f"teacher-{start:05d}-{len(chunk):03d}.jsonl"
-        try:
-            made = generate_file(path, chunk, key=key, spend=spend, system=system)
-        except SpendLimit as error:
-            print(error, file=sys.stderr)
-            raise SystemExit(1) from None
-        print(f"{path.name}: {'作成' if made else '作成済み'}。ここまで {spend.used:.2f} ドル", flush=True)
+    with only_one(SPEND_PATH):
+        before = read_spend(SPEND_PATH)
+        spend = Spend(SPEND_PATH, allowance(before["usd"] if before else 0.0, args.llm_spent_usd))
+        for start in range(0, len(plans), PLANS_PER_FILE):
+            chunk = plans[start : start + PLANS_PER_FILE]
+            # 試作の短いファイルと、本番の 250 件のファイルを取り違えない。
+            path = args.out / f"teacher-{start:05d}-{len(chunk):03d}.jsonl"
+            try:
+                made = generate_file(
+                    path, chunk, key=key, spend=spend, system=system, model_version=args.model_version
+                )
+            except SpendLimit as error:
+                print(error, file=sys.stderr)
+                raise SystemExit(1) from None
+            print(f"{path.name}: {'作成' if made else '作成済み'}。通算 {spend.used:.2f} ドル", flush=True)
 
 
 if __name__ == "__main__":

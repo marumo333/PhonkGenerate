@@ -48,6 +48,13 @@ def check_run_record(path: Path) -> dict:
         raise RuntimeError(f"公式 API の規約を確かめた日と URL が無い: {record_path.name}")
     if record.get("sha256") != sha256_file(path):
         raise RuntimeError(f"実行記録と教師ファイルの内容が違う: {path.name}")
+    if via_api:
+        answered = record.get("response_models")
+        version = str(record.get("version_at_check") or "")
+        if not TEACHER_MODEL.fullmatch(version):
+            raise RuntimeError(f"生成の日に確かめた版が DeepSeek V4.1 Flash ではない: {record_path.name}")
+        if not isinstance(answered, list) or not answered or not all(api_model_ok(str(name)) for name in answered):
+            raise RuntimeError(f"応答のモデル名が DeepSeek V4.1 Flash ではない: {record_path.name}")
     return {
         "file": path.name,
         "model": model,
@@ -55,19 +62,12 @@ def check_run_record(path: Path) -> dict:
         "sha256": record["sha256"],
         "terms": terms or None,
         "version_at_check": record.get("version_at_check"),
-        "spend_id": record.get("spend_id"),
-        "spent_usd_total": record.get("spent_usd_total"),
     }
 
 
-def api_spend(runs: list[dict]) -> dict[str, float]:
-    """生成の支出。番号ごとに、累計の最大を取る。"""
-    spent: dict[str, float] = {}
-    for run in runs:
-        if run.get("spend_id"):
-            key = str(run["spend_id"])
-            spent[key] = max(spent.get(key, 0.0), float(run.get("spent_usd_total") or 0.0))
-    return spent
+def api_model_ok(name: str) -> bool:
+    """公式 API の応答に書かれたモデル名。"""
+    return name == API_MODEL or bool(TEACHER_MODEL.fullmatch(name))
 
 
 def load_plans(path: Path) -> dict[str, dict]:

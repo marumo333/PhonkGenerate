@@ -9,8 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline.llm import generate
-from pipeline.llm.ingest import api_spend, check_run_record
+from pipeline.llm.ingest import check_run_record
 
+VERSION = "DeepSeek-V4.1-Flash-1214"
 PLANS = [(f"p{index}", {"bpm": 150}) for index in range(7)]
 USAGE = {"prompt_tokens": 1000, "prompt_tokens_details": {"prompt_cache_hit_tokens": 400}, "completion_tokens": 500}
 
@@ -37,7 +38,13 @@ class GenerateTest(unittest.TestCase):
 
     def run_file(self, send, spend=None) -> bool:
         return generate.generate_file(
-            self.path, PLANS, key="dummy-key", spend=spend or self.spend(), system="json", send=send
+            self.path,
+            PLANS,
+            key="dummy-key",
+            spend=spend or self.spend(),
+            system="json",
+            model_version=VERSION,
+            send=send,
         )
 
     def test_writes_rows_and_a_record_the_ingest_accepts(self):
@@ -47,8 +54,11 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(sorted(row["plan_id"] for row in rows), [plan_id for plan_id, _ in PLANS])
         record = check_run_record(self.path)
         self.assertEqual(record["model"], "deepseek-flash")
-        self.assertAlmostEqual(api_spend([record])[spend.id], spend.used, places=4)
+        self.assertEqual(record["version_at_check"], VERSION)
         self.assertAlmostEqual(spend.used, 2 * generate.usd_of(USAGE))
+        saved = generate.read_spend(self.out / "spend.json")
+        self.assertEqual(saved["id"], spend.id)
+        self.assertAlmostEqual(saved["usd"], spend.used)
         self.assertNotIn("dummy-key", (self.out / "teacher-00000-007.jsonl.run.json").read_text(encoding="utf-8"))
         self.assertFalse(self.run_file(lambda body, key: self.fail("済みのファイルは頼み直さない")))
 
@@ -61,6 +71,7 @@ class GenerateTest(unittest.TestCase):
                 key="dummy-key",
                 spend=self.spend(),
                 system="json",
+                model_version=VERSION,
                 send=lambda body, key: self.fail("送らない"),
             )
 
@@ -85,8 +96,58 @@ class GenerateTest(unittest.TestCase):
         self.assertAlmostEqual(self.spend().used, 0.5)
 
     def test_other_models_are_not_mixed_in(self):
-        with self.assertRaisesRegex(RuntimeError, "Flash ではない"):
-            self.run_file(lambda body, key: answer(body, model="gpt-x"))
+        for model in ("gpt-x", "deepseek-v5-flash", "deepseek-r1-distill-qwen-flash"):
+            with self.assertRaisesRegex(RuntimeError, "Flash ではない"):
+                self.run_file(lambda body, key: answer(body, model=model))
+
+    def test_ingest_rejects_a_record_without_the_checked_version(self):
+        self.run_file(lambda body, key: answer(body))
+        record_path = self.out / "teacher-00000-007.jsonl.run.json"
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        for key, value in (("version_at_check", "deepseek-v5-flash"), ("response_models", [])):
+            record_path.write_text(json.dumps({**record, key: value}), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                check_run_record(self.path)
+
+    def test_resume_keeps_the_answering_models(self):
+        def stop_after_first(body, key):
+            if '"p0"' not in json.loads(body)["messages"][1]["content"]:
+                raise urllib.error.HTTPError("u", 401, "", hdrs=None, fp=None)
+            return answer(body, model="deepseek-v4.1-flash-1214")
+
+        with self.assertRaises(RuntimeError):
+            self.run_file(stop_after_first)
+        self.run_file(lambda body, key: answer(body))
+        self.assertEqual(check_run_record(self.path)["model"], "deepseek-flash")
+        record = json.loads((self.out / "teacher-00000-007.jsonl.run.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["response_models"], ["deepseek-flash", "deepseek-v4.1-flash-1214"])
+
+    def test_unwritable_text_drops_only_that_item(self):
+        def send(body, key):
+            payload = answer(body)
+            content = payload["choices"][0]["message"]["content"]
+            payload["choices"][0]["message"]["content"] = content.replace('"plan_id": "p1"', '"plan_id": "p1", "x": "\\ud83d"')
+            return payload
+
+        self.run_file(send)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn('"p1"', text)
+        self.assertIn('"p0"', text)
+
+    def test_cap_covers_earlier_spend_and_the_llm_ledger(self):
+        self.assertEqual(generate.allowance(1.0, 0.0), 6.0)
+        self.assertAlmostEqual(generate.allowance(1.0, 11.0), 2.0)
+        self.assertLessEqual(generate.allowance(3.0, 12.0), 3.0)
+        for bad in (float("nan"), float("inf"), -1.0):
+            with self.assertRaises(RuntimeError):
+                generate.allowance(0.0, bad)
+
+    def test_two_generations_cannot_share_the_spend_record(self):
+        path = self.out / "spend.json"
+        with generate.only_one(path):
+            with self.assertRaisesRegex(RuntimeError, "別の生成"):
+                with generate.only_one(path):
+                    pass
 
     def test_http_error_shows_only_the_status(self):
         def send(body, key):

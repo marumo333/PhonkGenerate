@@ -695,12 +695,10 @@ def _llm_budget():
     )
 
 
-def _record_teacher_spend(budget, manifest: dict) -> None:
-    """教師の生成費を LLM の台帳に足す。"""
-    from pipeline.llm.ingest import api_spend
-
-    for spend_id, usd in api_spend(manifest["teacher"]["runs"]).items():
-        budget.record_api(spend_id, usd)
+def _record_teacher_spend(budget, spend: dict | None) -> None:
+    """手元で払った教師の生成費を LLM の台帳に足す。取り込みより先に足し、失敗した生成も数える。"""
+    if spend:
+        budget.record_api(spend["id"], spend["usd"])
 
 
 def _h100_rate() -> float:
@@ -743,7 +741,7 @@ def _write_teacher_inputs(plans_text: str, teacher_files: dict) -> tuple[Path, P
     timeout=14400,
     volumes={"/data": commercial},
 )
-def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
+def llm_dry(plans_text: str = "", teacher_files: dict | None = None, teacher_spend: dict | None = None) -> dict:
     from pipeline.billing import CPU_RATE_2_8
     from pipeline.llm.dataset import write_dataset
     from pipeline.llm.dry_teacher import prepare_teacher_dry
@@ -755,6 +753,7 @@ def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
     budget = _llm_budget()
     try:
         commercial.reload()
+        _record_teacher_spend(budget, teacher_spend)
         tokenizer_report = budget.run(
             "llm_tokenizer_check", "cpu", rate=CPU_RATE_2_8, timeout_sec=CPU_TIMEOUT, call=llm_tokenizer_check.remote
         )
@@ -767,7 +766,6 @@ def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
             ingest = prepare_teacher_dry(root, plans_path=plans_path, teacher_dir=teacher_dir)
             print(ingest["printed"], flush=True)
             manifest = ingest["manifest"]
-            _record_teacher_spend(budget, manifest)
         else:
             export_plans(20, Path("/data/llm/plans-dry.jsonl"), seed=20270102)
             # 乾式は仮の依頼文。本番の教師 JSONL は llm-ingest で取り込む。
@@ -851,12 +849,16 @@ def llm_gen() -> dict:
     timeout=7200,
     volumes={"/data": commercial},
 )
-def llm_job(action: str, plans_text: str = "", teacher_files: dict | None = None) -> dict:
+def llm_job(
+    action: str, plans_text: str = "", teacher_files: dict | None = None, teacher_spend: dict | None = None
+) -> dict:
     """曲プラン LLM の本番の入口。LLM の台帳で、支払いの前に 12 ドルと 15 ドルを見る。"""
     from pipeline.billing import CPU_RATE_2_8
 
     budget = _llm_budget()
     try:
+        commercial.reload()
+        _record_teacher_spend(budget, teacher_spend)
         if action == "llm-train-ab":
             return budget.run(
                 "llm_lora_h100",
@@ -876,15 +878,13 @@ def llm_job(action: str, plans_text: str = "", teacher_files: dict | None = None
         if action == "llm-gen":
             return budget.run("llm_gen", "cpu", rate=CPU_RATE_2_8, timeout_sec=3600, call=llm_gen.remote)
         if action == "llm-ingest":
-            manifest = budget.run(
+            return budget.run(
                 "llm_ingest_remote",
                 "cpu",
                 rate=CPU_RATE_2_8,
                 timeout_sec=3600,
                 call=lambda: llm_ingest_remote.remote(plans_text, teacher_files or {}),
             )
-            _record_teacher_spend(budget, manifest)
-            return manifest
         raise RuntimeError(f"知らない LLM の操作: {action}")
     finally:
         budget.tick("llm_job")
@@ -955,11 +955,17 @@ def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher
         uploaded = {path.name: path.read_bytes().decode("utf-8") for path in sorted(files)}
         if not uploaded:
             raise SystemExit("teacher-dir に JSONL が無い")
+    from pipeline.llm.generate import read_spend
+
+    # 教師を生成した機械の記録を渡す。
+    spend = read_spend()
+    if spend is None and any("deepseek-official-api" in text for name, text in uploaded.items() if name.endswith(".run.json")):
+        raise SystemExit("公式 API の教師があるのに、生成費の記録が無い。生成した機械で実行する")
     if action == "llm-dry":
-        result = llm_dry.remote(plans_text, uploaded) if uploaded else llm_dry.remote()
+        result = llm_dry.remote(plans_text, uploaded, spend)
         ingest = result.get("ingest") or {}
         if ingest.get("printed"):
             print(ingest["printed"])
         print(result)
     else:
-        print(llm_job.remote(action, plans_text, uploaded))
+        print(llm_job.remote(action, plans_text, uploaded, spend))
