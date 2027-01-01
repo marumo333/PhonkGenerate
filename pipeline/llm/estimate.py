@@ -30,7 +30,7 @@ def estimate_real_run(*, pairs: int = 4000, teacher_tokens_per_sec: float = TEAC
         "teacher_tokens": teacher_tokens,
         "teacher_sec": teacher_sec,
         "teacher_on_modal": False,
-        "teacher_note": "教師は DeepSeek V4.1 Flash。生成の費用はこの見積もりに入れていない。生成の手段を決めるときに足す。",
+        "teacher_note": "教師は DeepSeek V4.1 Flash の公式 API。生成の費用は取り込みのときに台帳へ足す。4000 件でピーク料金の約 4 ドルの見込み。",
         "lora_steps_each": LORA_STEPS,
         "lora_candidates": 2,
         "lora_sec": lora_sec,

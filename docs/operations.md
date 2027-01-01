@@ -43,6 +43,7 @@
 - consistency distillation は、M4 Air の遅延を測り、評価するまで始めない。費用は 85 ドル以内。可否は研究ログに残す。
 - 段階 1 の手元手順と Modal の入口は [training-pipeline.md](training-pipeline.md)。
 - Freesound を取るときは、鍵を環境変数 `FREESOUND_API_KEY` からだけ読む。Modal では Secret `freesound` を使う。鍵はリポジトリに書かない。
+- 教師データを作るときは、DeepSeek の鍵を手元の環境変数 `DEEPSEEK_API_KEY` からだけ読む。Modal には置かない。リポジトリ、ログ、実行記録に書かない。
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
 - 実行環境は Python 3.13。CI、Modal、手元で同じにする。
 - 依存の版は `requirements.txt` に `==` で固定する。直接の依存も、librosa が引く numba、scikit-learn、soundfile、soxr なども対象。pytest-bdd 9.0.1 と gherkin-official、その依存も対象。

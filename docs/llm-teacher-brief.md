@@ -49,13 +49,19 @@ Claude、Gemini、Grok の出力は、LLM の学習データに使わない。�
 python3 -m pipeline.llm.plans --export 4000 --out /tmp/llm-plans.jsonl --seed 20270102
 ```
 
-2. 250 件ずつ教師に渡し、出力 JSONL を 1 ディレクトリに置く。生成を呼び出したプログラムが、JSONL ごとに実行記録 `<ファイル名>.run.json` を隣に書く。教師の出力の中の自己申告は、出所の証拠にしない。
+2. 公式 API で生成する。手元で実行し、鍵は環境変数 `DEEPSEEK_API_KEY` からだけ読む。
 
-```json
-{"model":"deepseek-ai/<使った版>","route":"modal-self-host","sha256":"<JSONL の sha256>"}
+```bash
+python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-teacher
 ```
 
-`route` は `modal-self-host` か `deepseek-official-api`。公式 API の経路は、規約を確かめた日と URL も実行記録に書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。
+`pipeline/llm/generate.py` は、この文書の「手順」より前を指示として渡し、プラン 5 件を 1 回で頼む。250 件ごとに JSONL を 1 つ書き、実行記録 `<ファイル名>.run.json` を隣に置く。教師の出力の中の自己申告は、出所の証拠にしない。途中で止まったら、同じコマンドで続きから作る。費用はピーク料金で数え、`--max-usd`（既定 6 ドル。出力先ごと）を超える前に止まる。試作は `--limit 250` と、別の `--out` を使う。
+
+```json
+{"model":"deepseek-flash","route":"deepseek-official-api","sha256":"<JSONL の sha256>","terms":{"checked_on":"2027-01-01","url":"https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"},"version_at_check":"DeepSeek-V4.1-Flash-1214","spend_id":"<支出の番号>","spent_usd_total":1.23}
+```
+
+公式 API は版を指定できず、`deepseek-flash` の名前で呼ぶ。この名前は公式 API の経路でだけ受ける。自前ホストの `route` は `modal-self-host` で、版名の入ったモデル名を書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。
 
 3. 取り込む。乾式で教師データを使うときは次。
 

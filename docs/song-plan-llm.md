@@ -20,7 +20,7 @@
 
 | 役割 | モデル | ライセンス | 確認 |
 |---|---|---|---|
-| 教師 | DeepSeek V4.1 Flash。MIT の重みを Modal で動かす。公式 API は規約を確かめてから | 重みは MIT | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。版名が DeepSeek V4.1 Flash のものだけを受ける。生成の仕組みはまだ無い |
+| 教師 | DeepSeek V4.1 Flash。公式 API（`deepseek-flash`）で生成する | 重みは MIT。API の出力は規約 4.2 で学習に使える | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。生成は `pipeline/llm/generate.py` |
 | LoRA 候補 A | `llm-jp/llm-jp-3-980m-instruct3` | Apache 2.0 | モデルカード |
 | LoRA 候補 B | `sbintuitions/sarashina2.2-0.5b-instruct-v0.1` | MIT | モデルカード |
 | 基準 C | 980m をそのまま few-shot | Apache 2.0 | 学習しない |
@@ -31,7 +31,7 @@ PEFT は Hugging Face のライブラリで、ライセンスは Apache 2.0。�
 
 ## 費用
 
-この作業の上限は 15 ドル。投影が 12 ドルに達したら次を始めない。音声の 85 ドル上限とは別。見積もりの計算は `pipeline/llm/estimate.py`。tokens/s は未測定の仮定。見積もりに教師の生成費は含まない。手段が決まったら足し、了承のときに示す。
+この作業の上限は 15 ドル。投影が 12 ドルに達したら次を始めない。音声の 85 ドル上限とは別。見積もりの計算は `pipeline/llm/estimate.py`。tokens/s は未測定の仮定。教師の生成は公式 API を使う。4000 件で、ピーク料金の約 4 ドルの見込み（未実測）。実際の支出は、取り込みのときに LLM の台帳へ足し、12 ドルと 15 ドルの判定に入れる。自前ホストは H100 が 8 枚要り、1 時間約 34 ドルなので使わない。料金と必要な構成は 2027-01-01 に確かめた。
 
 ## 入口
 

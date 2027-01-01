@@ -73,9 +73,13 @@ def _container_usd(ledger: dict) -> float:
     return sum(float(item.get("billed_usd") or 0.0) for item in ledger.get("containers") or [])
 
 
+def _api_usd(ledger: dict) -> float:
+    return sum(float(item.get("billed_usd") or 0.0) for item in ledger.get("containers") or [] if item.get("kind") == "api")
+
+
 def _booked_usd(ledger: dict) -> float:
-    """台帳に載せた額。予約は制限時間いっぱいで数える。"""
-    return _container_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
+    """台帳に載せた Modal の額。予約は制限時間いっぱいで数える。外の API の支出は入れない。"""
+    return _container_usd(ledger) - _api_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
 
 
 def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
@@ -85,7 +89,11 @@ def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
     legacy = float(ledger.get("legacy_usd") or 0.0)
     ledger["container_usd"] = container_usd
     booked = container_usd + legacy + float(ledger.get("untracked_usd") or 0.0)
-    ledger["spent_usd"] = conservative_spent(ledger_usd=booked, modal_usd=ledger.get("modal_usd"))
+    modal = ledger.get("modal_usd")
+    # Modal の請求に、外の API の支出は含まれない。
+    if modal is not None:
+        modal = float(modal) + _api_usd(ledger)
+    ledger["spent_usd"] = conservative_spent(ledger_usd=booked, modal_usd=modal)
     ledger["billed_usd"] = ledger["spent_usd"]
     ledger["stop_usd"] = stop_usd
     return ledger
@@ -285,6 +293,19 @@ class Budget:
                 break
         else:
             raise RuntimeError("予約が台帳に無い")
+        self._save(ledger)
+
+    def record_api(self, spend_id: str, usd: float) -> None:
+        """Modal の外で払った API の費用を、上限の判定に入れる。同じ番号は大きい方に直す。"""
+        self.reload()
+        ledger = load_cost_ledger(self.path)
+        containers = ledger.setdefault("containers", [])
+        entry_id = f"api:{spend_id}"
+        entry = next((item for item in containers if item.get("id") == entry_id), None)
+        if entry is None:
+            entry = {"id": entry_id, "name": "teacher_api", "kind": "api", "status": "done", "billed_usd": 0.0}
+            containers.append(entry)
+        entry["billed_usd"] = max(float(entry["billed_usd"]), float(usd))
         self._save(ledger)
 
     def run(self, name: str, kind: str, *, rate: float, timeout_sec: float, call, expected_sec: float | None = None):

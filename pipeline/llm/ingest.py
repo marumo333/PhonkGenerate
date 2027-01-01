@@ -15,6 +15,10 @@ from pipeline.manifest import sha256_file
 
 # 版名を限る。蒸留版などは、重みのライセンスが違うことがある。
 TEACHER_MODEL = re.compile(r"(deepseek-ai/)?deepseek-v4\.1-flash(-\d+)?", re.IGNORECASE)
+# 公式 API は版を指定できず、この名前だけを受ける。公式 API の経路でだけ認める。
+API_MODEL = "deepseek-flash"
+TERMS_URL = "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"
+TERMS_CHECKED_ON = "2027-01-01"
 TEACHER_LICENSE = "MIT"
 TEACHER_ROUTES = ("modal-self-host", "deepseek-official-api")
 REQUEST_STYLES = {"casual", "vague", "detailed"}
@@ -31,7 +35,8 @@ def check_run_record(path: Path) -> dict:
         raise RuntimeError(f"教師の実行記録が無い: {record_path.name}")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     model = str(record.get("model") or "")
-    if not TEACHER_MODEL.fullmatch(model):
+    via_api = record.get("route") == "deepseek-official-api"
+    if not (TEACHER_MODEL.fullmatch(model) or (via_api and model == API_MODEL)):
         raise RuntimeError(f"教師のモデルが DeepSeek V4.1 Flash ではない: {record_path.name}")
     if record.get("route") not in TEACHER_ROUTES:
         raise RuntimeError(f"教師の実行経路が分からない: {record_path.name}")
@@ -43,7 +48,26 @@ def check_run_record(path: Path) -> dict:
         raise RuntimeError(f"公式 API の規約を確かめた日と URL が無い: {record_path.name}")
     if record.get("sha256") != sha256_file(path):
         raise RuntimeError(f"実行記録と教師ファイルの内容が違う: {path.name}")
-    return {"file": path.name, "model": model, "route": record["route"], "sha256": record["sha256"], "terms": terms or None}
+    return {
+        "file": path.name,
+        "model": model,
+        "route": record["route"],
+        "sha256": record["sha256"],
+        "terms": terms or None,
+        "version_at_check": record.get("version_at_check"),
+        "spend_id": record.get("spend_id"),
+        "spent_usd_total": record.get("spent_usd_total"),
+    }
+
+
+def api_spend(runs: list[dict]) -> dict[str, float]:
+    """生成の支出。番号ごとに、累計の最大を取る。"""
+    spent: dict[str, float] = {}
+    for run in runs:
+        if run.get("spend_id"):
+            key = str(run["spend_id"])
+            spent[key] = max(spent.get(key, 0.0), float(run.get("spent_usd_total") or 0.0))
+    return spent
 
 
 def load_plans(path: Path) -> dict[str, dict]:

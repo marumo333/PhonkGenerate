@@ -695,6 +695,14 @@ def _llm_budget():
     )
 
 
+def _record_teacher_spend(budget, manifest: dict) -> None:
+    """教師の生成費を LLM の台帳に足す。"""
+    from pipeline.llm.ingest import api_spend
+
+    for spend_id, usd in api_spend(manifest["teacher"]["runs"]).items():
+        budget.record_api(spend_id, usd)
+
+
 def _h100_rate() -> float:
     from pipeline.cost import container_rate_usd_per_hour
 
@@ -759,6 +767,7 @@ def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
             ingest = prepare_teacher_dry(root, plans_path=plans_path, teacher_dir=teacher_dir)
             print(ingest["printed"], flush=True)
             manifest = ingest["manifest"]
+            _record_teacher_spend(budget, manifest)
         else:
             export_plans(20, Path("/data/llm/plans-dry.jsonl"), seed=20270102)
             # 乾式は仮の依頼文。本番の教師 JSONL は llm-ingest で取り込む。
@@ -867,13 +876,15 @@ def llm_job(action: str, plans_text: str = "", teacher_files: dict | None = None
         if action == "llm-gen":
             return budget.run("llm_gen", "cpu", rate=CPU_RATE_2_8, timeout_sec=3600, call=llm_gen.remote)
         if action == "llm-ingest":
-            return budget.run(
+            manifest = budget.run(
                 "llm_ingest_remote",
                 "cpu",
                 rate=CPU_RATE_2_8,
                 timeout_sec=3600,
                 call=lambda: llm_ingest_remote.remote(plans_text, teacher_files or {}),
             )
+            _record_teacher_spend(budget, manifest)
+            return manifest
         raise RuntimeError(f"知らない LLM の操作: {action}")
     finally:
         budget.tick("llm_job")
