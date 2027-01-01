@@ -92,6 +92,8 @@ Phonk 条件の要素は必須とする。
 
 学習に使うのは、ライセンスがはっきりしたデータセットと自作音声だけ。参照曲の解析用音声は学習に入れない。
 
+公開するモデルは、つくよみちゃんの声を出す。Hugging Face のライセンス欄は `other`。モデルカード先頭に公式のクレジットと簡易規約を置く。詳細は [rights.md](rights.md)。
+
 学習は Modal 上の PyTorch で行う。本線の GPU は A100 40GB。計画、料金、見積もりは [training-plan.md](training-plan.md)。調査の「Mac」欄は保存と短い前処理の見積もりで、実機測定ではない。手元での学習と微調整は対象外。学習、BigVGAN の微調整、判断ゲート後の声の微調整は、すべて Modal の A100 で行う。以前の「A100 よりおよそ 3〜10 倍遅い」は M5 の数字に基づく見積もりで、M4 Air では測り直す。Mac は推論と、MLX 変換の確認に使う。
 
 いまの方針は、自前の小さな日本語特化モデル（歌唱データを時間単位で使う規模）と、J-POP 調および Phonk のカリキュラム。ACE-Step 規模で一から学習する案は、資源の面で実行できないとして外している。LoRA による微調整（曲 10〜100、GPU 16GB 以上）は予備および基準として残す。
@@ -210,6 +212,7 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | 現行の楽譜ツールと自前モデルの関係 | 未決定 |
 | カリキュラムの段階 | 2027-01-01 15:13 JST の 5 段階を採用。段階 1、2、5 は伴奏パターン、段階 3〜4 は歌唱。各段階の合格線と、前段階データを混ぜる割合は TBD |
 | 使うデータセット、ライセンス、商用条件、規模 | [research/datasets.md](research/datasets.md) に記録。unverified および未確認の項目は未確認のまま |
+| 公開モデルの権利条件 | つくよみちゃんの声を出す。ライセンス欄は `other`。本文は [rights.md](rights.md)。使うクレジットのテンプレートは TBD |
 | 評価用に先に分ける曲の一覧 | 未決定 |
 | 自作 Phonk 伴奏、および明るい J-POP／モンタージェム伴奏の曲数と作り方の細部 | 未決定 |
 | 仕上げ用の女性歌手録音 | 依頼しない。2027-01-01 16:12 JST に利用者が決めた |
@@ -255,6 +258,7 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 - Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)
 - PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - つくよみちゃん UTAU 音源: https://tyc.rei-yumesaki.net/material/utau/
+- つくよみちゃん UTAU 音源の利用規約: https://tyc.rei-yumesaki.net/material/utau/terms/
 - 学習計画: [training-plan.md](training-plan.md)
 - Modal の料金: https://modal.com/pricing
 - MLX `mlx.nn.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html

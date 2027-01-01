@@ -130,6 +130,7 @@ VocalSet を外し、つくよみちゃんだけで先に学習すると、歌�
 | OpenVPI 事前学習済み NSF-HiFiGAN | 非商用。商用系統には使わない |
 | 商用 Volume | 商用利用できるデータだけを上げる |
 | 非商用 Volume | 非商用のデータとチェックポイントを置く |
+| 公開する歌唱モデル | つくよみちゃんの声を出す。Hugging Face のライセンス欄は `other`。条件は [rights.md](rights.md) |
 
 非商用データを混ぜた実験の重みを、公開・商用候補へ流用しない、という原則は [design-principles.md](design-principles.md) と同じである。
 

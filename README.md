@@ -7,6 +7,7 @@
 | 文書 | 内容 |
 |---|---|
 | [docs/design-principles.md](docs/design-principles.md) | 判断に使う原則 |
+| [docs/rights.md](docs/rights.md) | 公開するモデルと音源の権利条件 |
 | [docs/project-goals.md](docs/project-goals.md) | プロジェクト全体と各部の成功の測り方 |
 | [docs/empirical-research.md](docs/empirical-research.md) | 案を測って残す研究ログ |
 | [docs/architecture.md](docs/architecture.md) | 決まっている構成と未決定事項 |

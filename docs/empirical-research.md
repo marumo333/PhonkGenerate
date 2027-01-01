@@ -5,6 +5,7 @@
 原則: [design-principles.md](design-principles.md)  
 目標: [project-goals.md](project-goals.md)  
 データセット調査: [research/datasets.md](research/datasets.md)  
+権利: [rights.md](rights.md)  
 サンプル調査: [research/samples.md](research/samples.md)  
 Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)  
 学習計画: [training-plan.md](training-plan.md)  
@@ -304,6 +305,16 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 条件: 利用者の決定。規約は https://tyc.rei-yumesaki.net/material/utau/terms/ の 2026-11 改定。
 - 結果: 音高は mir_eval の raw pitch accuracy が 50 cent 以内で 0.90 以上、で確定。リズムは拍の F 値 0.90 以上とテンポ誤差 1 BPM 以内のまま仮。歌詞の CER は TBD。各段階は合格線まで学習して止め、次へ進む。全体は 85 ドル。つくよみちゃんの声が出るモデルは、Hugging Face で商用配布できる。モデルカード先頭の公式クレジット、規約の継承、名前の制限が条件。ライセンスは MIT や Apache にしない。音源は実行時に取り、リポジトリには入れない。声が分からなくなったモデルは制限なし。
 - 限界: リズムと CER は未確定。コーパスの規約は未読。モデルカードはまだ無い。
+- 判定: 採用。
+
+### 2027-01-01 16:23 JST 公開するモデルはつくよみちゃんの声を出す
+
+- 問い: Hugging Face に公開するモデルは、つくよみちゃんの声を出すか。出す場合の条件は何か。
+- 原則: 使えるデータだけで学習する。
+- 指標: なし。公開条件の決定。
+- 条件: 利用者の決定。規約は https://tyc.rei-yumesaki.net/material/utau/terms/ 。ページの更新日は 2026-12-14。
+- 結果: 公開するモデルは、つくよみちゃんの声を出す。規約の ③ に従う。モデルカード先頭に公式のクレジットと簡易規約を置く。テンプレートは、クレジット必須・任意・不要の 3 つがある。どれを使うかは TBD。先頭に置けば事前連絡は不要で、このプロジェクトは事前相談をしない。利用条件は、人への批判・攻撃、政治・宗教・思想の呼びかけ、ゾーニングの無い刺激の強い表現、出力の素材配布、出力からの音声合成ソフト制作を禁じる。鑑賞用の曲の配布・販売はできる。名前にちゃん無しの「つくよみ」と「ボカロ」「ボイロ」は入れない。ライセンス欄は `other`。有料にする場合は、支払いの前にもテンプレートを置く。音源はリポジトリに入れない。声質が表に出ない ① は別の道として残し、公開の本線にはしない。
+- 限界: モデルカードはまだ無い。使うテンプレートの種類は未決定。コーパスの規約は未読。
 - 判定: 採用。
 
 ### 未着手 推論エンジンの比較

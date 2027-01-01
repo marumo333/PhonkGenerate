@@ -60,7 +60,7 @@ APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自�
 
 音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。2027-01-01 に取得した大きさは 382,922,630 バイト。SHA-256 は `50dfc445c8fb65c441c56f47c038c54d48ce6aeacd5d0b783b854ed10c3701b3`。zip のファイル名は Shift_JIS。
 
-再配布は、公式の配布が止まり連絡も半年取れない場合を除き、メール相談が要る。音源はリポジトリに入れない。実行時に取る。台帳には規約 URL と `redistribution: forbidden` を書く。
+再配布は、公式の配布が止まり連絡も半年取れない場合を除き、メール相談が要る。音源はリポジトリに入れない。実行時に取る。台帳には規約 URL と `redistribution: forbidden` を書く。公開するモデルの条件は [rights.md](rights.md)。
 
 ```bash
 python3 -m pipeline download-tsukuyomi --root data
