@@ -1,8 +1,8 @@
 # 生成曲の評価
 
-使う道具の決定。決定日は 2027-01-01 15:45 JST。測り方の合格線は [project-goals.md](project-goals.md) の TBD のまま。原則は [design-principles.md](design-principles.md)。
+使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は 2027-01-01 15:58 JST。測り方の合格線は [project-goals.md](project-goals.md) の TBD のまま。原則は [design-principles.md](design-principles.md)。
 
-評価の環境は Python 3.13。利用者が Python 3.13.18 で動作を確認した、という記録である。このリポジトリの CI は Python 3.12 のままとする。
+評価の環境は Python 3.13。CI も Python 3.13 で、`librosa==1.1.0` と `mir_eval==0.8.2` を入れてから既知解答の試験を走らせる。この 2 つが無いときは飛ばさない。
 
 ## 規則
 
@@ -18,10 +18,12 @@
 
 | ライブラリ | 固定版 | 条件 |
 |---|---|---|
-| librosa | 1.1.0 | Python 3.13.18 で動作確認済み。依存は NumPy と SciPy に限る |
+| librosa | 1.1.0 | Python 3.13.18 で動作確認済み。依存は NumPy と SciPy に限る、というのが承認時の条件 |
 | mir_eval | 0.8.2 | 同上 |
 
 これ以外の音声・MIR ライブラリは使わない。
+
+2027-01-01 に Python 3.13.18 へ入れたところ、librosa 1.1.0 の宣言依存は NumPy と SciPy だけではなかった。numba、scikit-learn、soundfile、soxr などが付いた。固定版の承認は維持する。付いた依存を、評価の呼び出し先にはしない。測定は [empirical-research.md](empirical-research.md)。
 
 ## 役割
 
@@ -57,4 +59,27 @@
 | 5 | CLAP、自前の FAD、librosa |
 | 最終 | 聴取 |
 
-実装は `pipeline/evaluate.py`。librosa と mir_eval が無い環境では、自前の NumPy 指標だけを返す。
+実装は `pipeline/evaluate.py`。
+
+## 既知解答の試験
+
+Lean では、音声が音楽として正しいことを証明しない。理由は [formal-verification.md](formal-verification.md)。代わりに、答えが分かっている WAV を合成し、道具がその答えを取り戻すかを見る。試験は `pipeline/tests/test_eval_known.py`。
+
+| 入力 | 見ること |
+|---|---|
+| クリック 90、120、136、140 BPM | librosa のテンポ、拍。mir_eval の拍の F 値。自前のリズムのばらつき |
+| 正弦波 220、440、880 Hz | librosa の pYIN |
+| 440 Hz のあと 880 Hz | mir_eval の音符の F 値。自前の音階一致 |
+| C の長三和音 | librosa のクロマと、自前の主音候補 |
+| 無音、0.2 秒のクリック | 拍が空、pYIN が無声 |
+
+許容は、同じ環境で測った差に余裕を足した値である。生成曲の合格線ではない。
+
+| 項目 | 許容 |
+|---|---|
+| テンポ | 既知の BPM から 5 以内 |
+| 拍の F 値 | 0.85 以上 |
+| 音高 | 既知の Hz から 1 Hz 以内 |
+| 音符の F 値 | 0.99 以上 |
+
+利用者の記録では、Python 3.13.18 で 136 BPM のクリックは 136、440 Hz は 439.7 Hz だった。この作業の再測定は研究ログに書く。

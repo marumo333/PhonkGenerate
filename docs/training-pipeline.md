@@ -1,43 +1,62 @@
 # 学習パイプライン
 
-実装の置き場と、いま動く範囲。原則は [design-principles.md](design-principles.md)、構成は [architecture.md](architecture.md)、費用は [training-plan.md](training-plan.md)。形式検査は [formal-verification.md](formal-verification.md)。
+実装の置き場と、いま動く範囲。原則は [design-principles.md](design-principles.md)、構成は [architecture.md](architecture.md)、費用は [training-plan.md](training-plan.md)。形式検査は [formal-verification.md](formal-verification.md)。評価は [evaluation.md](evaluation.md)。
 
 ## いま動くもの
 
 段階 1 の入口は動く。
 
-- `python3 -m pipeline download-stage1 --root data` は、FMA の HoliznaCC0 アルバム 5 曲を取り、台帳に URL、ライセンス、SHA-256 を書く。同じファイルがあれば取り直さない。
-- `python3 -m pipeline train-stage1 --root data` は、その音声を 16 ステップの格子にし、次のステップを当てる小さなモデルを学習する。
-- `python3 -m pipeline smoke-stage1` は、自作の短いループで学習と再開を確かめる。検査もこれを回す。
+- `python3 -m pipeline download-stage1 --root data` は、取れる CC0 を商用側へ置き、台帳に URL、ライセンス、SHA-256、長さを書く。同じファイルがあれば取り直さない。
+- `python3 -m pipeline train-stage1 --root data` は、台帳で段階 1 かつ商用かつ取得済みの音声だけを 16 ステップの格子にし、次のステップを当てる小さなモデルを学習する。
+- `python3 -m pipeline smoke-stage1` は、自作の短いループで学習と再開を確かめる。
 - `python3 -m pipeline download-lem-meta --root data` は、Lem の LICENSE と RIGHTS.md だけを取る。
 
-2027-01-01 に手元で、FMA の 5 曲を取り、CPU で 8 ステップ学習した。損失は 0.696 から 0.594 になった。これは煙試験であり、段階 1 の合格測定ではない。パラメータ数は 13,443。音響モデルの約 50M とは別物である。
+FMA の HoliznaCC0 アルバム 5 曲は、直リンクで取れる。曲は CC0。ドラムだけのループではない。2027-01-01 に取り直した長さは、235.032、242.736、192.432、169.488、145.560 秒。合計 985.248 秒。この環境に Freesound の鍵は無く、Signature Sounds も取れなかった。同じ 5 曲で CPU 8 ステップ学習し、損失は 0.696 から 0.594。煙試験であり、段階 1 の合格測定ではない。
 
-## 取れなかった段階 1 の音源
+## Freesound
+
+APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自分の鍵を置く。鍵が無いときは、対象の 2 件を台帳に `blocked` と書き、学習には使わない。
+
+鍵があるときは、各音のライセンスと `gen_ai_preference` を読む。
+
+| 設定 | 扱い |
+|---|---|
+| `no-additional-preferences` | CC0 なら商用側へ入れる |
+| `open-source-models` | このリポジトリは OSS なので、CC0 なら商用側へ入れる |
+| `noncommercial-open-source-models` | 非商用側へ入れる。商用の学習には使わない |
+| `no-gen-ai` | 取らない |
+| 設定が無い、または知らない値 | 取らない |
+
+原音の WAV は OAuth2 が要る。API キーだけで取れるのは HQ プレビュー（mp3）である。台帳には `quality: preview-hq-mp3` と書く。
+
+対象は、文書に既にある 2 件だけにする。
+
+- https://freesound.org/people/uesdmy/sounds/884930/
+- https://freesound.org/people/h3rb4/sounds/684852/
+
+## 取れない段階 1 の音源
 
 | 音源 | 理由 |
 |---|---|
-| Signature Sounds Trap Vault Drum Loops | 無料の商品だが、配布ファイルの直リンクがページから取れない。購入手続きは自動化していない |
-| Freesound 884930 | ダウンロードがログインへ転送される。生成 AI の学習設定も、ログイン前のページでは確認できなかった |
-| Freesound 684852 | 同上 |
+| Signature Sounds Trap Vault Drum Loops | CC0 の無料商品。商品 JSON に zip 名はあるが、公開の直リンクは 404 または 403。取得には無料の購入手続きが要る。手続きは自動化していない |
 
-取れなかったものは台帳に `blocked` と理由を残す。学習には使っていない。
+取れなかったものは台帳に `blocked` と理由を残す。
 
-FMA の 5 曲はアルバム全体の CC0 音源であり、ドラムだけのループではない。段階 1 の骨格として、先頭を格子にしている。テンポ推定はしていない。
+文書に無い配布元は足していない。Bauchamp の Loop Mania は FMA で CC0 のドラムループだが、Phonk でも Brazilian funk でもなく、[research/phonk-sources.md](research/phonk-sources.md) にも無い。
 
 ## まだ骨組みのもの
 
-- PDMX の書庫取得（`download-pdmx`）と、CSV の矛盾除去・重複除去・J-POP 候補の非商用送り。約 1.6GB の書庫は、この作業では取っていない。
+- PDMX の書庫取得（`download-pdmx`）と、CSV の矛盾除去・重複除去・J-POP 候補の非商用送り。
 - Lem の音声本体。権利文書だけ取った。
-- つくよみちゃんのレンダリング。UST からラベルを書くところまで。WAV は作らない。理由は下。
-- 音響モデルの学習入口、費用上限、チェックポイント、safetensors 書き出し。合成バッチでの確認用。本学習は起動していない。
+- つくよみちゃんのレンダリング。UST からラベルを書くところまで。WAV は作らない。
+- 音響モデルの学習入口、費用上限、チェックポイント、safetensors 書き出し。
 - MLX への載せ替え。この Linux 環境に MLX は無い。
 
 ## つくよみちゃんのレンダリング
 
 OpenUtau を選ぶ。Linux で動き、UST と MusicXML を読める。2027-01-01 の公式配布は AppImage と tar.gz で、画面なしの公式 CLI は見当たらなかった。そのため `pipeline/render_tsukuyomi.py` の `render_wav` は TODO で止まる。権利がはっきりしない楽譜は、ラベル作成の時点で拒否する。
 
-音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。この作業では取得していない。
+音源の zip は https://tyc.rei-yumesaki.net/files/voice/tyc-utau.zip にある。
 
 ## Modal での段階 1
 
@@ -45,10 +64,24 @@ OpenUtau を選ぶ。Linux で動き、UST と MusicXML を読める。2027-01-0
 
 ```bash
 modal run pipeline/modal_app.py --action prepare-stage1
+modal run pipeline/modal_app.py --action stage1-train --steps 20
+```
+
+Freesound も取るときは、実行する側の環境に鍵を置く。
+
+```bash
+export FREESOUND_API_KEY=自分の鍵
+modal run pipeline/modal_app.py --action prepare-stage1
+modal run pipeline/modal_app.py --action stage1-train --steps 20
+```
+
+煙試験だけなら次で足りる。
+
+```bash
 modal run pipeline/modal_app.py --action stage1-smoke
 ```
 
-商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 は商用 Volume だけを使う。本学習の A100 ジョブは、この入口に含めていない。
+商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 の商用学習は商用 Volume だけを使う。本学習の A100 ジョブは、この入口に含めていない。
 
 ## 手元の段階 1
 

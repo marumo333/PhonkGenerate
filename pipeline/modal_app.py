@@ -14,7 +14,7 @@ import modal
 
 app = modal.App("phonkgenerate-train")
 image = (
-    modal.Image.debian_slim(python_version="3.12")
+    modal.Image.debian_slim(python_version="3.13")
     .apt_install("ffmpeg")
     .pip_install("torch==2.9.1", "numpy", "safetensors")
     .add_local_python_source("pipeline")
@@ -31,12 +31,21 @@ noncommercial = modal.Volume.from_name("phonkgenerate-noncommercial", create_if_
     timeout=1800,
     volumes={"/data": commercial},
 )
-def prepare_stage1() -> dict:
+def prepare_stage1(freesound_api_key: str = "") -> dict:
+    import os
+
     from pipeline.download import download_stage1
 
+    if freesound_api_key:
+        os.environ["FREESOUND_API_KEY"] = freesound_api_key
     manifest = download_stage1(Path("/data"))
     commercial.commit()
-    return {"items": len(manifest["items"])}
+    downloaded = [
+        item
+        for item in manifest["items"]
+        if item.get("stage") == 1 and item.get("status") == "downloaded" and item.get("split") == "commercial"
+    ]
+    return {"items": len(manifest["items"]), "stage1_commercial": len(downloaded)}
 
 
 @app.function(
@@ -54,11 +63,45 @@ def stage1_smoke() -> dict:
     return report
 
 
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=16384,
+    timeout=1800,
+    volumes={"/data": commercial},
+)
+def stage1_train(steps: int = 20) -> dict:
+    """商用 Volume にある段階 1 の取得済み音声で学習する。非商用 Volume は見ない。"""
+    import json
+
+    from pipeline.rights import assert_commercial_clean
+    from pipeline.stage1 import train_stage1
+
+    root = Path("/data")
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    items = [
+        item
+        for item in manifest["items"]
+        if item.get("status") == "downloaded" and item.get("stage") == 1 and item.get("split") == "commercial"
+    ]
+    assert_commercial_clean(items)
+    paths = [root / item["path"] for item in items]
+    if not paths:
+        raise RuntimeError("段階 1 の商用音声が無い。先に prepare-stage1 を実行する。")
+    report = train_stage1(paths, root / "commercial" / "stage1", steps=steps, manifest_items=items)
+    commercial.commit()
+    return report
+
+
 @app.local_entrypoint()
-def main(action: str = "stage1-smoke"):
+def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
-        print(prepare_stage1.remote())
+        import os
+
+        print(prepare_stage1.remote(os.environ.get("FREESOUND_API_KEY", "")))
     elif action == "stage1-smoke":
         print(stage1_smoke.remote())
+    elif action == "stage1-train":
+        print(stage1_train.remote(steps))
     else:
-        raise SystemExit("action は prepare-stage1 か stage1-smoke")
+        raise SystemExit("action は prepare-stage1 か stage1-smoke か stage1-train")

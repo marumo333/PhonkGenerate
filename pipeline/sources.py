@@ -40,24 +40,29 @@ FMA_TRACKS = [
     },
 ]
 
+# 2027-01-01 に商品 JSON を読んだ。digitalGoods に zip 名はあるが、公開の直リンクは 404 または 403。
 BLOCKED_SOURCES = [
     {
         "id": "signature-trap-vault-drum-loops",
         "url": "https://signaturesounds.org/store/p/trap-vault-drum-loops-free-download-cc0-wav-sample-pack-",
         "license": "CC0-1.0",
-        "reason": "無料の商品だが、配布ファイルの直リンクがページから取れない。購入手続きの自動化はしていない。",
+        "reason": "CC0 の無料商品。配布 zip の直リンクは無く、取得には無料の購入手続きが要る。手続きは自動化していない。",
     },
+]
+
+# ページは CC0。生成 AI の設定は公開 HTML に無く、APIv2 の鍵が要る。
+FREESOUND_SOUNDS = [
     {
         "id": "freesound-884930",
+        "sound_id": 884930,
         "url": "https://freesound.org/people/uesdmy/sounds/884930/",
         "license": "CC0-1.0",
-        "reason": "ダウンロードはログインへ転送される。生成 AI の学習設定も、ログイン前のページでは確認できなかった。",
     },
     {
         "id": "freesound-684852",
+        "sound_id": 684852,
         "url": "https://freesound.org/people/h3rb4/sounds/684852/",
         "license": "CC0-1.0",
-        "reason": "ダウンロードはログインへ転送される。生成 AI の学習設定も、ログイン前のページでは確認できなかった。",
     },
 ]
 

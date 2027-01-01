@@ -1,17 +1,27 @@
 # 形式検査
 
-設計の不変条件を確かめる。2027-01-01 時点では Lean 4 で書いている。Lean 4 と TLA+ のどちらを本線にするかは、まだ利用者と相談中である。そのため Lean は `formal/` に閉じ、学習コードからは import しない。TLA+ に替えるときは `formal/` と、`scripts/check.sh` の `lake build` だけを差し替える。
+設計の手続きが正しいことだけを、Lean 4 で確かめる。決定日は 2027-01-01 15:58 JST。TLA+ は採らない。
 
-対象は学習パイプラインの順序と権利と費用であり、現行の楽譜検査の置き換えではない。楽譜の検査は TypeScript のままとする。
-
-## 確かめること
+対象は次の 4 つに限る。
 
 | 性質 | 置き場 |
 |---|---|
 | 段階は 1 から 5 の順にだけ進む | [formal/PhonkGenerate/Curriculum.lean](../formal/PhonkGenerate/Curriculum.lean) |
-| 非商用の項目は商用側に入れない。未確認の J-POP 候補は非商用 | [formal/PhonkGenerate/Rights.lean](../formal/PhonkGenerate/Rights.lean) |
+| 非商用の項目は商用の学習と Volume に届かない。未確認の J-POP 候補は非商用 | [formal/PhonkGenerate/Rights.lean](../formal/PhonkGenerate/Rights.lean) |
 | 費用が 85 ドルを超える支出は始めない | [formal/PhonkGenerate/Cost.lean](../formal/PhonkGenerate/Cost.lean) |
 | 微調整は、つくよみちゃんのみの学習と評価と go のあと | [formal/PhonkGenerate/Gate.lean](../formal/PhonkGenerate/Gate.lean) |
+
+現行の楽譜検査の置き換えではない。楽譜の検査は TypeScript のままとする。音声が音楽として正しいことは、ここでは証明しない。既知の答えがある合成音で、評価の道具が答えを取り戻せるかを見る。手順は [evaluation.md](evaluation.md)。
+
+## 採らなかったこと
+
+librosa の DSP（FFT、pYIN、拍の追跡）を Lean で書き直す案は検討し、却下した。
+
+- Rocq での FFT の証明だけでも、およそ 11,000 行ある（Théry, INRIA, [arXiv 2210.05225](https://arxiv.org/abs/2210.05225)）。
+- Lean 4 には、Flocq や VCFloat のような成熟した浮動小数点誤差のライブラリが無い。
+- 音高検出と拍検出は経験則であり、形式仕様が無い。証明しても「それが音楽である」ことは示せない。
+
+Lean は `formal/` に閉じ、学習コードからは import しない。
 
 Python 側の同じ判定は `pipeline/rights.py`、`pipeline/cost.py`、`pipeline/curriculum.py` にあり、`pipeline/tests/test_pipeline.py` が検査する。Lean は、その判定の骨格を証明する。Python の実装全体を Lean から抽出してはいない。
 

@@ -17,9 +17,10 @@ jobs:
           deno-version: v2.x
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - run: python3 -m pip install numpy scipy
+          python-version: "3.13"
+      - run: python3 -m pip install numpy scipy librosa==1.1.0 mir_eval==0.8.2
       - run: python3 -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: curl -fsSL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: ./scripts/check.sh

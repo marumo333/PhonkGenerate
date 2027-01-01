@@ -27,7 +27,7 @@
 |---|---|---|
 | FMA HoliznaCC0「phonk」アルバム | CC0 | https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/ |
 | Signature Sounds Trap Vault Drum Loops | CC0 | https://signaturesounds.org/store/p/trap-vault-drum-loops-free-download-cc0-wav-sample-pack- |
-| Freesound Brazilian Funk Drum Loop | CC0。学習前に投稿者の生成 AI 設定を確認する | https://freesound.org/people/uesdmy/sounds/884930/ |
-| Freesound Dark cowbell melody loop | CC0。学習前に投稿者の生成 AI 設定を確認する | https://freesound.org/people/h3rb4/sounds/684852/ |
+| Freesound Brazilian Funk Drum Loop | CC0。学習前に投稿者の生成 AI 設定を確認する。取得は APIv2 と `FREESOUND_API_KEY` | https://freesound.org/people/uesdmy/sounds/884930/ |
+| Freesound Dark cowbell melody loop | CC0。学習前に投稿者の生成 AI 設定を確認する。取得は APIv2 と `FREESOUND_API_KEY` | https://freesound.org/people/h3rb4/sounds/684852/ |
 
-Freesound は 2026 年 7 月から、投稿者が生成 AI の学習可否を設定できる。
+Freesound は 2026 年 7 月から、投稿者が生成 AI の学習可否を設定できる。公開ページの HTML にはその設定が無く、APIv2 の鍵が要る。Signature Sounds の Trap Vault Drum Loops は CC0 だが、2027-01-01 の確認では配布 zip の直リンクが無かった。

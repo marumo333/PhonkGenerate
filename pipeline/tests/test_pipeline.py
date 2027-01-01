@@ -13,6 +13,7 @@ from pipeline.pdmx import split_rows
 from pipeline.render_tsukuyomi import labels_from_ust, parse_ust
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assert_commercial_clean, assign_split
 from pipeline.evaluate import chroma_key, frechet_distance, rhythm_regularity, scale_hit_rate
+from pipeline.freesound import decide_gen_ai, license_id
 from pipeline.stage1 import smoke
 
 
@@ -87,6 +88,19 @@ class RenderLabelTest(unittest.TestCase):
             self.assertEqual(labels["labels"][0]["note"], 60)
             with self.assertRaises(ValueError):
                 labels_from_ust(path, "cover-video")
+
+
+class FreesoundPolicyTest(unittest.TestCase):
+    def test_cc0_label(self):
+        self.assertEqual(license_id("Creative Commons 0"), "CC0-1.0")
+        self.assertIsNone(license_id("Attribution"))
+
+    def test_gen_ai_preference(self):
+        self.assertEqual(decide_gen_ai("no-additional-preferences")[0], "commercial")
+        self.assertEqual(decide_gen_ai("open-source-models")[0], "commercial")
+        self.assertEqual(decide_gen_ai("noncommercial-open-source-models")[0], "noncommercial")
+        self.assertEqual(decide_gen_ai("no-gen-ai")[0], "reject")
+        self.assertEqual(decide_gen_ai(None)[0], "unverified")
 
 
 class EvaluateTest(unittest.TestCase):

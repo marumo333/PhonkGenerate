@@ -13,7 +13,7 @@
 | [docs/research/datasets.md](docs/research/datasets.md) | 日本語歌声と Phonk 学習データの調査 |
 | [docs/operations.md](docs/operations.md) | `main` への入れ方と検査 |
 | [docs/training-pipeline.md](docs/training-pipeline.md) | 学習パイプラインの動かし方 |
-| [docs/formal-verification.md](docs/formal-verification.md) | 形式検査。Lean 4 は差し替え可能な形で置いている |
+| [docs/formal-verification.md](docs/formal-verification.md) | Lean 4 で確かめる手続きの不変条件 |
 | [docs/evaluation.md](docs/evaluation.md) | 生成曲の評価に使う道具 |
 
 エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
@@ -68,7 +68,7 @@ cd PhonkGenerate && deno task phonk render songs/midnight-run.json out/midnight-
 
 ## 検査
 
-Deno 2、numpy、scipy が必要です。smallBANG の取得も必要です。
+Deno 2 と Python 3.13 が必要です。Python 側は numpy、scipy、torch、`librosa==1.1.0`、`mir_eval==0.8.2` を使います。smallBANG の取得も必要です。
 
 ```bash
 git submodule update --init --recursive

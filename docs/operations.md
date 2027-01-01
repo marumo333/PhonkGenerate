@@ -21,4 +21,6 @@
 - 本学習の合計費用は 85 ドルで止める。途中の重みは Volume にチェックポイントとして残す。
 - つくよみちゃんだけで学習したモデルを評価するまで、微調整は始めない。可否は研究ログに残す。
 - 段階 1 の手元手順と Modal の入口は [training-pipeline.md](training-pipeline.md)。
+- Freesound を取るときは、利用者が `FREESOUND_API_KEY` を環境変数に置く。鍵はリポジトリに書かない。
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
+- 評価の既知解答試験は Python 3.13 と、`librosa==1.1.0`、`mir_eval==0.8.2` が要る。`scripts/check.sh` は、この 2 つが無いと失敗する。

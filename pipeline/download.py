@@ -1,12 +1,21 @@
 """冪等な取得。同じハッシュのファイルがあれば取り直さない。"""
 from __future__ import annotations
 
+import subprocess
 import urllib.request
 from pathlib import Path
 
+from pipeline.freesound import (
+    api_key,
+    decide_gen_ai,
+    download_preview,
+    fetch_sound,
+    license_id,
+    preview_url,
+)
 from pipeline.manifest import load_manifest, save_manifest, sha256_file, upsert
-from pipeline.rights import assign_split
-from pipeline.sources import BLOCKED_SOURCES, FMA_TRACKS, LEM_META, PDMX_ARCHIVE
+from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assign_split
+from pipeline.sources import BLOCKED_SOURCES, FMA_TRACKS, FREESOUND_SOUNDS, LEM_META, PDMX_ARCHIVE
 
 
 def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
@@ -24,6 +33,30 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
         dest.unlink()
         raise ValueError(f"取得したファイルのハッシュが違う: {url}")
     return digest
+
+
+def duration_seconds(path: Path) -> float | None:
+    """長さを秒で返す。ffprobe が無ければ None。"""
+    try:
+        raw = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                str(path),
+            ],
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    try:
+        return float(raw.strip())
+    except ValueError:
+        return None
 
 
 def download_stage1(root: Path) -> dict:
@@ -46,8 +79,10 @@ def download_stage1(root: Path) -> dict:
                 "split": assign_split(license_id=track["license"]),
                 "stage": 1,
                 "status": "downloaded",
+                "duration_sec": duration_seconds(dest),
             },
         )
+    _download_freesound(root, manifest)
     for blocked in BLOCKED_SOURCES:
         upsert(
             manifest,
@@ -64,6 +99,70 @@ def download_stage1(root: Path) -> dict:
         )
     save_manifest(manifest_path, manifest)
     return manifest
+
+
+def _download_freesound(root: Path, manifest: dict) -> None:
+    """鍵があるときだけ、CC0 かつ生成 AI の設定が許す音を取る。原音は OAuth2 が要るのでプレビューを取る。"""
+    key = api_key()
+    raw = root / "commercial" / "raw"
+    noncommercial_raw = root / "noncommercial" / "raw"
+    for sound in FREESOUND_SOUNDS:
+        base = {
+            "id": sound["id"],
+            "source_url": sound["url"],
+            "license": sound["license"],
+            "stage": 1,
+        }
+        if key is None:
+            upsert(
+                manifest,
+                {
+                    **base,
+                    "sha256": None,
+                    "split": assign_split(license_id=sound["license"]),
+                    "status": "blocked",
+                    "reason": "FREESOUND_API_KEY が無い。利用者が鍵を置く必要がある。生成 AI の設定も鍵が無いと読めない。",
+                },
+            )
+            continue
+        meta = fetch_sound(int(sound["sound_id"]), key)
+        mapped = license_id(str(meta.get("license", "")))
+        preference = meta.get("gen_ai_preference")
+        decision, reason = decide_gen_ai(preference if isinstance(preference, str) else None)
+        if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
+            upsert(
+                manifest,
+                {
+                    **base,
+                    "license": mapped or str(meta.get("license")),
+                    "sha256": None,
+                    "split": NONCOMMERCIAL,
+                    "status": "blocked",
+                    "gen_ai_preference": preference,
+                    "reason": reason or "CC0 ではない",
+                },
+            )
+            continue
+        split = COMMERCIAL if decision == "commercial" else NONCOMMERCIAL
+        dest_dir = raw if split == COMMERCIAL else noncommercial_raw
+        dest = dest_dir / f"{sound['id']}.mp3"
+        if not dest.exists():
+            download_preview(preview_url(meta), dest)
+        upsert(
+            manifest,
+            {
+                **base,
+                "license": "CC0-1.0",
+                "sha256": sha256_file(dest),
+                "path": str(dest.relative_to(root)),
+                "split": split,
+                "status": "downloaded",
+                "gen_ai_preference": preference,
+                "quality": "preview-hq-mp3",
+                "duration_sec": duration_seconds(dest),
+                "note": "原音の WAV は OAuth2 が要る。API キーで取れる HQ プレビューを置いた。",
+            },
+        )
 
 
 def download_lem_metadata(root: Path) -> dict:

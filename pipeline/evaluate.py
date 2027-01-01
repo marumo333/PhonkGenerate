@@ -1,6 +1,6 @@
 """生成曲の評価。許可した道具だけを使う。
 
-常に動くのは NumPy の指標。librosa 1.1.0 と mir_eval 0.8.2 は、入っているときだけ使う。
+NumPy の指標は常に動く。CI と既知解答の試験は、librosa 1.1.0 と mir_eval 0.8.2 を必須にする。
 CLAP と Whisper は Transformers 経由とし、モデルが無い環境では呼ばない。
 """
 from __future__ import annotations
@@ -52,7 +52,6 @@ def frechet_distance(real: np.ndarray, generated: np.ndarray) -> float:
     cov_l = np.cov(left, rowvar=False)
     cov_r = np.cov(right, rowvar=False)
     diff = mu_l - mu_r
-    # 対称行列の平方根は固有値で取る。SciPy は使ってもよいが、ここは NumPy に閉じる。
     cov_mean = _sqrtm_psd(cov_l @ cov_r)
     return float(diff @ diff + np.trace(cov_l + cov_r - 2 * cov_mean))
 
@@ -63,13 +62,89 @@ def _sqrtm_psd(matrix: np.ndarray) -> np.ndarray:
     return (vectors * np.sqrt(values)) @ vectors.T
 
 
-def optional_versions() -> dict[str, str | None]:
-    found: dict[str, str | None] = {}
-    for name in PINNED:
-        try:
-            module = __import__(name)
-        except ImportError:
-            found[name] = None
-        else:
-            found[name] = getattr(module, "__version__", "unknown")
+def require_pinned() -> dict[str, str]:
+    """固定版が入っていなければ止める。版が違っても止める。"""
+    found: dict[str, str] = {}
+    for name, expected in PINNED.items():
+        module = __import__(name)
+        version = getattr(module, "__version__", "")
+        if version != expected:
+            raise RuntimeError(f"{name} は {expected} が必要。入っているのは {version or '不明'}")
+        found[name] = version
     return found
+
+
+def detect_tempo_beats(audio: np.ndarray, sample_rate: int) -> tuple[float, np.ndarray]:
+    require_pinned()
+    import librosa
+
+    tempo, beats = librosa.beat.beat_track(y=np.asarray(audio, dtype=np.float32), sr=sample_rate, units="time")
+    return float(np.atleast_1d(tempo)[0]), np.asarray(beats, dtype=np.float64)
+
+
+def detect_pitch(audio: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:
+    require_pinned()
+    import librosa
+
+    f0, voiced, _ = librosa.pyin(
+        np.asarray(audio, dtype=np.float32),
+        fmin=librosa.note_to_hz("C2"),
+        fmax=librosa.note_to_hz("C7"),
+        sr=sample_rate,
+    )
+    return np.asarray(f0, dtype=np.float64), np.asarray(voiced, dtype=bool)
+
+
+def chroma(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    require_pinned()
+    import librosa
+
+    return np.asarray(librosa.feature.chroma_cqt(y=np.asarray(audio, dtype=np.float32), sr=sample_rate), dtype=np.float64)
+
+
+def beat_f_measure(reference: np.ndarray, estimated: np.ndarray) -> float:
+    require_pinned()
+    import mir_eval
+
+    if estimated.size == 0 or reference.size == 0:
+        return 0.0
+    return float(mir_eval.beat.f_measure(reference, estimated))
+
+
+def note_f_measure(
+    ref_intervals: np.ndarray,
+    ref_pitches: np.ndarray,
+    est_intervals: np.ndarray,
+    est_pitches: np.ndarray,
+) -> float:
+    require_pinned()
+    import mir_eval
+
+    _precision, _recall, f_measure, _overlap = mir_eval.transcription.precision_recall_f1_overlap(
+        ref_intervals,
+        ref_pitches,
+        est_intervals,
+        est_pitches,
+        offset_ratio=None,
+    )
+    return float(f_measure)
+
+
+def notes_from_pitch(f0: np.ndarray, voiced: np.ndarray, times: np.ndarray) -> list[tuple[float, float, float]]:
+    """連続して有声の区間を、1 音とみなす。"""
+    notes: list[tuple[float, float, float]] = []
+    start: float | None = None
+    pitches: list[float] = []
+    for time, flag, pitch in zip(times, voiced, f0, strict=True):
+        if flag and start is None:
+            start = float(time)
+            pitches = [float(pitch)]
+        elif flag:
+            pitches.append(float(pitch))
+        elif start is not None:
+            notes.append((start, float(time), float(np.median(pitches))))
+            start = None
+            pitches = []
+    if start is not None:
+        notes.append((start, float(times[-1]), float(np.median(pitches))))
+    return notes

@@ -29,9 +29,9 @@ CAT-FOX_ALEX のパック全体は使わない。使うのは「808 Cowbell 2 B�
 | 音源 | 条件 | URL |
 |---|---|---|
 | FMA HoliznaCC0「phonk」アルバム | CC0 | https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/ |
-| Signature Sounds Trap Vault Drum Loops | CC0 | https://signaturesounds.org/store/p/trap-vault-drum-loops-free-download-cc0-wav-sample-pack- |
-| Freesound Brazilian Funk Drum Loop | CC0。学習前に生成 AI の学習設定を確認する | https://freesound.org/people/uesdmy/sounds/884930/ |
-| Freesound Dark cowbell melody loop | CC0。学習前に生成 AI の学習設定を確認する | https://freesound.org/people/h3rb4/sounds/684852/ |
+| Signature Sounds Trap Vault Drum Loops | CC0。2027-01-01 の確認では配布 zip の直リンクが無い | https://signaturesounds.org/store/p/trap-vault-drum-loops-free-download-cc0-wav-sample-pack- |
+| Freesound Brazilian Funk Drum Loop | CC0。学習前に生成 AI の学習設定を確認する。取得は `FREESOUND_API_KEY` | https://freesound.org/people/uesdmy/sounds/884930/ |
+| Freesound Dark cowbell melody loop | CC0。学習前に生成 AI の学習設定を確認する。取得は `FREESOUND_API_KEY` | https://freesound.org/people/h3rb4/sounds/684852/ |
 
 ## 再配布・学習に使わないもの
 
