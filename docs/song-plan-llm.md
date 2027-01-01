@@ -53,4 +53,9 @@ Modal の像は `add_local_python_source("pipeline")` で `.py` だけを載せ�
 
 本番の学習は A と B を LoRA で 800 ステップ回す。同じプランの依頼は、学習と検証のどちらか一方に入れる。検証の損失が 4 回続けて下がらなければ止め、最良の重みを残す。C は学習せず、学習データの 3 対を例として前に置いて生成する。評価は 3 つとも、モデルが生成した JSON を採点する。Modal の評価は bf16 で、途中の確認に使う。
 
-土台は、Mac で 4bit にした 3 候補を、学習に使っていない同じ 100 件で比べて決める。基準 C には、学習データの例を 3 つ渡す。入口は `scripts/mac_mlx_eval.sh` で、`pipeline/llm/mac_eval.py` が採点する。
+土台は、Mac で 4bit にした 3 候補を、学習に使っていない同じ 100 件で比べて決める。基準 C には、学習データの例を 3 つ渡す。入口は `scripts/mac_mlx_eval.sh` で、`pipeline/llm/mac_eval.py` が採点する。引数は手元のフォルダだけを受ける。基準 C は、Modal が固定したコミットを次で取ってから、そのフォルダを渡す。
+
+```bash
+modal volume get phonkgenerate-commercial llm/revisions.json /tmp/revisions.json
+huggingface-cli download llm-jp/llm-jp-3-980m-instruct3 --revision <revisions.json のコミット> --local-dir /tmp/llm-jp-980m
+```

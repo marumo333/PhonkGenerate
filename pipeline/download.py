@@ -286,6 +286,48 @@ def _search_stage1_sounds(client: FreesoundClient, seen: set[int], scan_cap: int
             page += 1
 
 
+def _recheck_freesound(
+    root: Path, manifest: dict, nc_root: Path, nc_manifest: dict, key: str, seen: set[int]
+) -> int:
+    """前に商用で取った音を 1 件ずつ確かめ直し、商用のまま残った件数を返す。
+
+    検索は CC0 で絞り上限で止まるので、ライセンスや設定が変わった音は検索だけでは見つからない。
+    """
+    rows = [
+        row
+        for row in manifest.get("items", [])
+        if str(row.get("id", "")).startswith("freesound-")
+        and row.get("split") == COMMERCIAL
+        and row.get("status") == "downloaded"
+    ]
+    kept = 0
+    for index, row in enumerate(rows):
+        sound_id = int(row["id"].removeprefix("freesound-"))
+        if sound_id in seen:
+            continue
+        seen.add(sound_id)
+        if index % 25 == 24:
+            save_manifest(root / "manifest.json", manifest)
+        try:
+            meta = fetch_sound(sound_id, key)
+        except FreesoundItemError as error:
+            for suffix in (".mp3", ".wav"):
+                (root / "commercial" / "raw" / f"{row['id']}{suffix}").unlink(missing_ok=True)
+            _block_item(manifest, row["id"], row["source_url"], str(error))
+            continue
+        split = _ingest_freesound(
+            root,
+            manifest,
+            meta,
+            item_id=row["id"],
+            source_url=row["source_url"],
+            nc_root=nc_root,
+            nc_manifest=nc_manifest,
+        )
+        kept += split == COMMERCIAL
+    return kept
+
+
 def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: dict) -> None:
     """鍵があるときだけ、CC0 かつ生成 AI の設定が許す音を取る。原音は OAuth2 が要るのでプレビューを取る。"""
     key = api_key()
@@ -328,6 +370,7 @@ def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: 
         )
         if split == COMMERCIAL:
             commercial_count += 1
+    commercial_count += _recheck_freesound(root, manifest, nc_root, nc_manifest, key, seen)
     client = FreesoundClient()
     for index, meta in enumerate(_search_stage1_sounds(client, seen, FREESOUND_SCAN_CAP)):
         # 途中で止まっても記録が残るように、ときどき台帳を保存する。

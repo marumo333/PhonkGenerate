@@ -51,12 +51,14 @@
 - CI は `scripts/pip_audit.sh`（pip-audit）と CodeQL（Python）も走らせる。
 - pip-audit で受け入れている指摘は、`transformers` 4.57.6 の 7 件だけである。修正版は 5 系で、曲プラン LLM のトークナイザと読み込みを Modal で確かめ直す必要がある。ここで読むモデルは名指しの公開元のものに限り、`Trainer`、`trust_remote_code`、`custom_generate`、`transformers serve` は使わない。5 系への移行は、曲プラン LLM の予行演習とまとめて行う。
 - Modal の像は、`requirements-torch.lock`（torch 2.16.0 と CUDA の依存）を入れたあと、同じ `requirements.lock` を入れる。どちらも `--require-hashes --no-deps`。torch の lock は、`torch==2.16.0` の 1 行を書いた `torch.in` から次で作り直す。
-  `uv pip compile torch.in --constraint requirements.txt --generate-hashes --python-version 3.13 --python-platform x86_64-manylinux_2_28 -o requirements-torch.lock`
+  `uv pip compile torch.in --constraint requirements.txt --generate-hashes --universal --python-version 3.13 -o requirements-torch.lock`
+- pip-audit は `requirements-audit.lock` から入れる。`pip-audit==2.10.1` の 1 行を書いた `audit.in` から、同じ引数で作り直す。
+- CI の torch の CPU 版だけは、ハッシュを照合しない。配布元は PyTorch の index で、その CI のジョブは鍵を持たず、権限は読み取りだけなので受け入れる。
 - 手元では次で入れる。
 
 ```bash
-python3.13 -m pip install torch==2.16.0
-python3.13 -m pip install -r requirements.txt
+python3.13 -m pip install --require-hashes --no-deps -r requirements-torch.lock
+python3.13 -m pip install --require-hashes --no-deps -r requirements.lock
 ```
 
 - 評価の既知解答試験は、この固定版が無いと `scripts/check.sh` が失敗する。

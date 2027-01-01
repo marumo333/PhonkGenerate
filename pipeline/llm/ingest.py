@@ -65,11 +65,41 @@ def lyrics_text(plan: dict, lyrics: dict) -> str:
     return "\n".join(lines)
 
 
+def _well_formed(record) -> bool:
+    """教師の 1 件の型。崩れた行は、取り込み全体を止めずに却下する。"""
+    if not isinstance(record, dict) or not isinstance(record.get("plan_id"), str):
+        return False
+    requests = record.get("requests") or []
+    lyrics = record.get("lyrics") or {}
+    return (
+        isinstance(requests, list)
+        and all(
+            isinstance(item, dict) and isinstance(item.get("text"), str) and isinstance(item.get("style"), str)
+            for item in requests
+        )
+        and isinstance(lyrics, dict)
+        and all(
+            isinstance(lines, list) and all(isinstance(line, str) for line in lines) for lines in lyrics.values()
+        )
+    )
+
+
+def parse_record(line: str):
+    """JSON でない行は None。"""
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError:
+        return None
+
+
 def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[dict], list[dict]]:
     pairs = []
     rejected = []
     for record in records:
-        plan_id = record.get("plan_id")
+        if not _well_formed(record):
+            rejected.append({"plan_id": None, "reasons": ["malformed-record"]})
+            continue
+        plan_id = record["plan_id"]
         if plan_id not in plans:
             rejected.append({"plan_id": plan_id, "reasons": ["unknown-plan"]})
             continue
@@ -109,7 +139,7 @@ def ingest_teacher(
         runs.append(check_run_record(path))
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
-                records.append(json.loads(line))
+                records.append(parse_record(line))
     pairs, rejected = records_to_pairs(plans, records)
     kept, filter_rejected = filter_rows(pairs, root / "llm" / "reject-log.json")
     held = eval_prompts()

@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -135,7 +136,6 @@ class PinnedRevisionTest(unittest.TestCase):
 class RoundTwoTest(unittest.TestCase):
     def test_broken_key_is_not_printed(self):
         import os
-        from unittest import mock
 
         from pipeline.freesound import api_key
 
@@ -357,6 +357,61 @@ class ModelCardTest(unittest.TestCase):
         for block in blocks:
             self.assertIn(block, card)
         self.assertTrue(card.split("---\n", 2)[2].lstrip().startswith("```\n" + blocks[0]))
+
+
+class RoundThreeTest(unittest.TestCase):
+    def test_sounds_that_left_cc0_or_vanished_are_removed(self):
+        from pipeline.download import _recheck_freesound
+        from pipeline.freesound import FreesoundItemError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "commercial" / "raw"
+            raw.mkdir(parents=True)
+            for sound_id in (1, 2):
+                (raw / f"freesound-{sound_id}.wav").write_bytes(b"x")
+            manifest = {
+                "items": [
+                    {"id": f"freesound-{n}", "source_url": "u", "split": "commercial", "status": "downloaded"}
+                    for n in (1, 2)
+                ]
+            }
+
+            def fetch(sound_id, key):
+                if sound_id == 1:
+                    raise FreesoundItemError("Freesound API: HTTP 404")
+                return {"license": "https://creativecommons.org/licenses/by-nc/4.0/"}
+
+            seen: set[int] = set()
+            with mock.patch("pipeline.download.fetch_sound", side_effect=fetch):
+                kept = _recheck_freesound(root, manifest, root / "nc", {"items": []}, "dummy", seen)
+            self.assertEqual(kept, 0)
+            self.assertEqual(list(raw.iterdir()), [])
+            self.assertEqual([row["status"] for row in manifest["items"]], ["blocked", "blocked"])
+            self.assertEqual(seen, {1, 2})
+
+    def test_surname_only_composers_are_rejected(self):
+        from pipeline.pd_composers import COMPOSERS
+
+        for _year, aliases in COMPOSERS:
+            for alias in aliases.split("|"):
+                self.assertNotIn(alias, {"rimsky korsakov", "saint saens"})
+                self.assertIn(" ", alias)
+
+    def test_broken_teacher_lines_are_rejected_not_fatal(self):
+        from pipeline.llm.ingest import parse_record, records_to_pairs
+
+        plans = {"p": {"vocal": True, "sections": [{"name": "hook"}]}}
+        broken = [
+            parse_record("{"),
+            parse_record('["p"]'),
+            {"plan_id": "p", "requests": [{"style": "casual"}]},
+            {"plan_id": "p", "requests": ["曲"]},
+            {"plan_id": "p", "requests": [{"style": "casual", "text": "曲"}], "lyrics": {"hook": [1]}},
+        ]
+        pairs, rejected = records_to_pairs(plans, broken)
+        self.assertEqual(pairs, [])
+        self.assertEqual([row["reasons"] for row in rejected], [["malformed-record"]] * 5)
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
