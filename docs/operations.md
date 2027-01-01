@@ -24,7 +24,7 @@
 - Freesound を取るときは、利用者が `FREESOUND_API_KEY` を環境変数に置く。鍵はリポジトリに書かない。
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
 - 実行環境は Python 3.13。CI、Modal、手元で同じにする。
-- 依存の版は `requirements.txt` に `==` で固定する。直接の依存も、librosa が引く numba、scikit-learn、soundfile、soxr なども対象。
+- 依存の版は `requirements.txt` に `==` で固定する。直接の依存も、librosa が引く numba、scikit-learn、soundfile、soxr なども対象。pytest-bdd 9.0.1 と gherkin-official、その依存も対象。
 - CI は `torch==2.16.0` の CPU 版を入れたあと、`pip install -r requirements.txt` を実行する。
 - Modal の像も同じ `requirements.txt` を入れる。torch は 2.16.0。
 - 手元では次で入れる。
@@ -35,7 +35,8 @@ python3.13 -m pip install -r requirements.txt
 ```
 
 - 評価の既知解答試験は、この固定版が無いと `scripts/check.sh` が失敗する。
+- 曲プランの意図検査は `python3 -m pytest pipeline/tests/test_song_plan_bdd.py`。CI は偽バックエンドを使う。
 - 端末は MacBook Air（Apple M4、10コア CPU、ユニファイドメモリ 16GB）。GPU コア数は 8 か 10 か未確認。ファンレス。16GB の制限は推論にだけ掛かる。学習と微調整は Modal の A100。
 - 公開するモデルは Hugging Face に置く。商用利用は可。学習に使う音源は、商用利用と、その音源で学習したモデルの配布の両方を許すものに限る。
-- 公開するモデルは、つくよみちゃんの声を出す。ライセンス欄は `other`。モデルカードの先頭に、公式のクレジットと簡易規約を置く。名前に、ちゃん無しの「つくよみ」は入れない。詳細は [rights.md](rights.md)。事前相談はしない。
-- 各カリキュラム段階は、その段階の合格線を満たすまで学習して止める。全体の費用は 85 ドルで止める。
+- 公開するモデルは、つくよみちゃんの声を出す。ライセンス欄は `other`。モデルカードの先頭に、公式のクレジット必須テンプレートをそのまま置く。出典は、実際に使ったつくよみちゃん UTAU 音源だけを書く。名前に、ちゃん無しの「つくよみ」は入れない。詳細は [rights.md](rights.md)。事前相談はしない。
+- 各カリキュラム段階は、その段階の合格線を満たすまで学習して止める。全体の費用は 85 ドルで止める。この上限は 2027-01-01 16:27 JST に確定した。

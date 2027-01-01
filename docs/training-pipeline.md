@@ -49,6 +49,7 @@ APIv2 は鍵が要る。環境変数 `FREESOUND_API_KEY` に、利用者が自�
 - PDMX の書庫取得（`download-pdmx`）と、CSV の矛盾除去・重複除去・J-POP 候補の非商用送り。
 - Lem の音声本体。権利文書だけ取った。
 - つくよみちゃんのレンダリング。Python で WAV を作る。公式音源での測定は研究ログ。
+- 曲プランの意図検査。`pipeline/features/song_plan.feature` を pytest-bdd で走らせる。CI は偽バックエンド。
 - 音響モデルの学習入口、費用上限、チェックポイント、safetensors 書き出し。
 - MLX への載せ替え。この Linux 環境に MLX は無い。
 

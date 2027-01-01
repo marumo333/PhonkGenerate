@@ -8,10 +8,12 @@
 |---|---|
 | 段階は 1 から 5 の順にだけ進む | [formal/PhonkGenerate/Curriculum.lean](../formal/PhonkGenerate/Curriculum.lean) |
 | 非商用の項目は商用の学習と Volume に届かない。未確認の J-POP 候補は非商用 | [formal/PhonkGenerate/Rights.lean](../formal/PhonkGenerate/Rights.lean) |
-| 費用が 85 ドルを超える支出は始めない | [formal/PhonkGenerate/Cost.lean](../formal/PhonkGenerate/Cost.lean) |
+| 費用が 85 ドルを超える支出は始めない。上限は 2027-01-01 16:27 JST に確定 | [formal/PhonkGenerate/Cost.lean](../formal/PhonkGenerate/Cost.lean) |
 | 微調整は、つくよみちゃんのみの学習と評価と go のあと | [formal/PhonkGenerate/Gate.lean](../formal/PhonkGenerate/Gate.lean) |
 
 現行の楽譜検査の置き換えではない。楽譜の検査は TypeScript のままとする。音声が音楽として正しいことは、ここでは証明しない。既知の答えがある合成音で、評価の道具が答えを取り戻せるかを見る。手順は [evaluation.md](evaluation.md)。
+
+役割は分ける。Lean 4 は手続きの正しさだけを見る。対象は段階の順、権利、85 ドル上限、微調整ゲート。Gherkin と pytest-bdd は、LLM が出す曲プランの意図だけを見る。既知解答の試験は音声の DSP を見る。最終判断は聴取で行う。
 
 ## 採らなかったこと
 

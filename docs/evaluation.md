@@ -1,6 +1,6 @@
 # 生成曲の評価
 
-使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
+使う道具の決定。決定日は 2027-01-01 15:45 JST。既知解答の試験は同日 15:58 JST。依存の固定は同日 16:08 JST。曲プランの意図検査は同日 16:19 JST。測り方の合格線は [project-goals.md](project-goals.md)。原則は [design-principles.md](design-principles.md)。
 
 ## 最終の構成
 
@@ -11,8 +11,9 @@
 - Transformers（CLAP と Whisper）
 - PyTorch
 - 土台は NumPy と SciPy
+- pytest-bdd 9.0.1（承認した例外。曲プランの意図検査だけに使う）
 
-これ以外の音楽情報検索・音声解析のライブラリは、依存に足さない。音高は librosa の pYIN で取る。torchcrepe と crepe は使わない。
+これ以外の音楽情報検索・音声解析のライブラリは、依存に足さない。音高は librosa の pYIN で取る。torchcrepe と crepe は使わない。pytest-bdd は pytest-dev の共同体の道具で、企業の後ろ盾は無い。2026-10 の 9.0.1 が Python 3.13 に対応する。gherkin-official とその依存も `requirements.txt` に固定する。
 
 Python 3.13 が、CI、Modal、手元の共通の実行環境である。再現は、直接の依存も推移的な依存も、版を `==` で固定して行う。正本は [requirements.txt](../requirements.txt)。torch は CPU と CUDA で wheel が違うので、どちらも 2.16.0 に揃える。入れ方は [operations.md](operations.md)。
 
@@ -20,7 +21,15 @@ librosa 1.1.0 は、numba、scikit-learn、soundfile、soxr など、NumPy と S
 
 CI は Python 3.13 で `requirements.txt` を入れ、既知解答の試験を走らせる。librosa と mir_eval が無いときは飛ばさない。
 
-## 役割
+## 役割の分担
+
+| 見ること | 道具 |
+|---|---|
+| 段階の順、権利、85 ドル上限、微調整ゲート | Lean 4。手続きの正しさだけ |
+| 自然言語から曲プラン JSON への意図 | Gherkin と pytest-bdd |
+| 曲プランの形 | JSON Schema。スキーマ拘束の復号が保証する。Gherkin は形を見ない |
+| 音声の DSP | 既知解答の試験 |
+| 最終判断 | 聴取 |
 
 | 測ること | 道具 |
 |---|---|
@@ -30,8 +39,23 @@ CI は Python 3.13 で `requirements.txt` を入れ、既知解答の試験を�
 | 日本語歌詞の聞き取り（CER） | Transformers 経由の Whisper |
 | 調の推定、音階とリズムの指標、FAD の計算 | リポジトリ内の小さな NumPy コード |
 | 声の自然さ | Whisper の聞き取りと、人の聴取。MOS モデルは使わない |
+| 曲プランの意図 | pytest-bdd。代表プロンプトの期待する性質 |
 
 最終判断は聴取で行う。
+
+## 曲プランの意図検査
+
+スキーマは `pipeline/song_plan_schema.json`。必須は BPM、キー、旋法、スタイル、セクション、コード、歌詞、歌詞の言語、歌声の有無、ボーカルスタイル、長さ、楽器。スタイルの値は `montagem`、`bright-jpop`、`dark-phonk`。
+
+機能ファイルは `pipeline/features/song_plan.feature`。例は次のとおり。
+
+| プロンプト | 期待する性質 |
+|---|---|
+| 夏っぽい明るい曲 | BPM 130〜136、長調、日本語の歌詞 |
+| ダークなフォンク | 短調、カウベル |
+| なんかいい感じの曲 | 既定が安全な範囲に入る |
+
+LLM の具体名は未決定。CI は決定的な規則の偽バックエンドと、スキーマ検査を走らせる。本物の MLX バックエンドは同じ interface の TODO で、temperature 0 と固定 seed で走らせる。歌詞の内容を見るゲートは置かない。成人向け表現の可否は [rights.md](rights.md) のゾーニングの条件であり、曲プランの意図検査ではない。
 
 ## 使わないもの
 
