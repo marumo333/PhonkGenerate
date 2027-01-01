@@ -67,13 +67,71 @@ Phonk の要素は必須とする。
 
 いまの方針は、自前の小さな日本語特化モデル（歌唱データを時間単位で使う規模）と Phonk のカリキュラム。ACE-Step 規模で一から学習する案は、資源の面で実行できないとして外している。LoRA による微調整（曲 10〜100、GPU 16GB 以上）は予備および基準として残す。
 
-モデルのパラメータ数、量子化の方式、学習の最適化手法は **未決定**。ただし、推論はユニファイドメモリ 16GB の Mac（M5）で動く前提で、大きさと演算を最初から決める。
+音響モデルは MLX で実装し、学習と微調整も MLX で行う。小さな学習は Mac でよい。大きな学習はクラウド GPU でもよい。その場合の重みを MLX へ移す手順は **TBD**。段階 1〜3 と段階 5 の音響側も、この前提で進める。
+
+モデルのパラメータ数と学習の最適化手法は **未決定**。量子化の段階は下の推論の節。推論はユニファイドメモリ 16GB の Mac（M5）で動く前提で、大きさと演算を最初から決める。
 
 ## 推論
 
 - 必須環境: ユニファイドメモリ 16GB の Mac（M5）。
-- エンジン候補: MLX、または C++（ggml / audio.cpp 系）。比較は **未決定**。
+- 本線のエンジン: Apple の MLX。2027-01-01 に決定。記録は [empirical-research.md](empirical-research.md)。
+- C++（ggml / audio.cpp 系）は後の最適化段階。入口条件は下の節。
 - エンジンの実装は、重みができてから始める。
+
+MLX はユニファイドメモリ上の配列を、演算ごとに CPU か GPU で実行する。配列を装置間でコピーする前提ではない。出典: [Unified Memory](https://ml-explore.github.io/mlx/build/html/usage/unified_memory.html)。
+
+### 16GB に収める最小構成
+
+下の配置と予算は目標であり、測定値ではない。部品ごとのパラメータ数は **TBD**。
+
+| 部品 | 実行場所 | パラメータ予算 | 精度の目標 |
+|---|---|---|---|
+| G2P 前端と辞書上書き | CPU。ニューラル重みは持たない想定。実装は未決定 | 辞書と規則。ニューラルにする場合の大きさは TBD | 対象外 |
+| 任意の歌詞エンコーダ | MLX。使う場合だけ載せる | TBD。使わない構成では 0 | 参照は fp16 または bf16。量子化は目標指標のゲートを通してから |
+| 音響モデル | MLX | TBD | 同上 |
+| ボコーダ | MLX | TBD | 量子化の段階でも fp16 または bf16 を保つ |
+| Phonk 伴奏生成 | MLX | TBD | 音響モデルと同じ段階計画。個別の例外は TBD |
+
+同時に載せる組み合わせは、計測するまで **TBD**。ピークを下げるため、使わない部品は外してから次を載せる。
+
+重みの大きさは、測定ではなく次の計算で見る。MLX の `float16` と `bfloat16` は 1 要素 2 バイト、`float32` は 4 バイト（[Data Types](https://ml-explore.github.io/mlx/build/html/python/data_types.html)）。
+
+- 参照精度の重みバイト数 ≈ パラメータ数 × 2
+- 量子化した重みは、パックした整数に加え、`mlx.core.quantize` が返す scales と、affine なら biases を持つ。合計バイト数の式の係数は、実装後に数える。今は TBD
+
+16GB のうち macOS に残す余裕は **TBD**。ピークメモリの合格線も TBD。上限として、推論中の使用量が 16GB を超えないことだけが決まっている。
+
+### 量子化の段階
+
+参照は fp16 または bf16。どちらを参照にするかは、最初の測定の前に決める。**TBD**。
+
+そのあと、部品ごとに次の順で下げる。
+
+1. 8-bit
+2. 4-bit
+
+当面の方式は `affine`。`mlx.core.quantize` の affine は bits 1, 2, 3, 4, 5, 6, 8 と group size 32, 64, 128 に対応し、未指定時の既定は bits 4、group size 64。`mlx.nn.quantize` は `to_quantized()` を持つ層を置き換え、既定では `Linear` と `Embedding` が対象。`class_predicate` で層を選べる。出典: [mlx.core.quantize](https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.quantize.html)、[mlx.nn.quantize](https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html)。
+
+このプロジェクトの group size は、最初の量子化の前に 32 / 64 / 128 から決める。**TBD**。`mxfp8`、`mxfp4`、`nvfp4` を使うかは **TBD**。ボコーダは、目標指標を落とさないと測れるまで高い精度のまま残す。
+
+各段階の入口は、直前の段階と比べて [project-goals.md](project-goals.md) の日本語の発音誤り率、セントずれ、声の同一性が落ちないこと。数値の許容幅は TBD。落ちたらその段階は採用しない。
+
+### メモリの扱い
+
+- 部品は順に載せ、終わったら外す。
+- MLX は遅延評価である。計算は `eval()` まで走らない。部品の読み込み後、チャンクの出力後、学習なら反復の区切りで `mx.eval` する。出典: [Lazy Evaluation](https://ml-explore.github.io/mlx/build/html/usage/lazy_evaluation.html)。
+- キャッシュ上限は `mx.set_cache_limit`。0 でキャッシュを止める。メモリ上限の目安は `mx.set_memory_limit`。解放は `mx.clear_cache`。ピークは `mx.reset_peak_memory` のあと `mx.get_peak_memory`。出典: [Memory Management](https://ml-explore.github.io/mlx/build/html/python/memory_management.html)。設定するバイト数は TBD。
+- 長い曲はチャンクに分けて生成する。チャンク長は TBD。
+- ピークメモリは Mac 上のベンチで測る。GitHub Actions の Linux 検査では Mac のピークは測れない。
+
+### C++ は後の最適化
+
+C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
+
+1. MLX 版が [project-goals.md](project-goals.md) の目標を満たす。
+2. 計測で、MLX 版にボトルネックがあると分かる。
+
+満たすまでは、C++ エンジンを本線にしない。
 
 ## 評価
 
@@ -100,8 +158,12 @@ Phonk の要素は必須とする。
 | ボコーダの種類 | 未決定 |
 | 伴奏生成を歌声モデルと一体にするか | 未決定 |
 | 歌詞エンコーダ用 LLM を使うか、使うなら何か | 未決定（任意） |
-| 量子化 | 未決定 |
-| 推論エンジン（MLX か C++ か） | 比較 TBD |
+| 量子化 | 段階は決定。参照を fp16 にするか bf16 にするか、group size、部品ごとの適用は TBD |
+| 推論エンジン | MLX が本線。C++ は後の最適化 |
+| 部品ごとのパラメータ予算 | TBD |
+| macOS に残すメモリ余裕 | TBD |
+| クラウド学習の重みを MLX へ移す手順 | TBD |
+| 生成のチャンク長 | TBD |
 | 各指標の数値合格線 | TBD |
 | Phonk らしさの分類器 | TBD |
 | 声の同一性の正式な測り方 | TBD |
@@ -115,3 +177,9 @@ Phonk の要素は必須とする。
 - LoRA チュートリアル: https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/ja/LoRA_Training_Tutorial.md
 - Phonk LoRA: https://huggingface.co/ryanontheinside/phonk-acestep1.5-v1
 - データセット調査: [research/datasets.md](research/datasets.md)
+- MLX `mlx.nn.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html
+- MLX `mlx.core.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.quantize.html
+- MLX Memory Management: https://ml-explore.github.io/mlx/build/html/python/memory_management.html
+- MLX Lazy Evaluation: https://ml-explore.github.io/mlx/build/html/usage/lazy_evaluation.html
+- MLX Unified Memory: https://ml-explore.github.io/mlx/build/html/usage/unified_memory.html
+- MLX Data Types: https://ml-explore.github.io/mlx/build/html/python/data_types.html
