@@ -47,7 +47,7 @@ def prepare_teacher_dry(
     filter_rejected = _read_json(root / "llm" / "reject-log.json")
     train_all = [
         json.loads(line)
-        for line in (root / "llm" / "train-dry.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (root / "llm" / "train-dry.jsonl").read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
     held = eval_prompts()

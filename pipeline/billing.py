@@ -5,7 +5,10 @@
 支出は少なく出ない。待ち時間は、起動と画像の取得を含む。
 
 始める条件は 2 つ。見込みを足して停止線に届かないことと、制限時間いっぱい走っても
-上限を超えないこと。支出は、台帳と Modal の請求の大きい方で見る。
+上限を超えないこと。支出は、台帳の合計に「Modal の請求が台帳を上回った分」を足して見る。
+この差額は下げないので、請求の反映が遅れても、新しい予約は必ず上に積まれる。
+
+台帳は全体を書き直すので、同じ台帳を使う外側は同時に 1 つだけにする。
 """
 from __future__ import annotations
 
@@ -35,6 +38,25 @@ class BudgetExceeded(RuntimeError):
     """停止線か上限に達するので、次の呼び出しを始めない。"""
 
 
+class ConcurrentRun(RuntimeError):
+    """別の外側の予約が生きているので、台帳に書かない。"""
+
+
+# 予約は、制限時間にこの余裕を足した時刻まで生きているとみなす。
+RESERVATION_GRACE_SEC = 300
+
+
+def _run_owner() -> str:
+    """外側の呼び出しの id。Modal が中断して同じ呼び出しをやり直しても変わらない。"""
+    try:
+        import modal
+
+        call_id = modal.current_function_call_id()
+    except Exception:
+        call_id = None
+    return call_id or uuid.uuid4().hex
+
+
 def conservative_spent(*, ledger_usd: float, modal_usd: float | None) -> float:
     if modal_usd is None:
         return float(ledger_usd)
@@ -56,7 +78,8 @@ def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
     # 以前の形の台帳にある支出は、下げない。
     legacy = float(ledger.get("legacy_usd") or 0.0)
     ledger["container_usd"] = container_usd
-    ledger["spent_usd"] = conservative_spent(ledger_usd=container_usd + legacy, modal_usd=ledger.get("modal_usd"))
+    booked = container_usd + legacy + float(ledger.get("untracked_usd") or 0.0)
+    ledger["spent_usd"] = conservative_spent(ledger_usd=booked, modal_usd=ledger.get("modal_usd"))
     ledger["billed_usd"] = ledger["spent_usd"]
     ledger["stop_usd"] = stop_usd
     return ledger
@@ -146,6 +169,7 @@ class Budget:
         self.commit = commit
         self.fetch = fetch
         self.clock = clock
+        self.owner = _run_owner()
         self._last_tick = clock()
 
     @property
@@ -159,14 +183,17 @@ class Budget:
 
     def status(self) -> dict:
         """台帳と Modal の請求を読み直す。Modal の値は下げない。"""
+        # 請求の照会は時間がかかるので、先に済ませてから台帳を読む。
+        fetched = self.fetch()
         self.reload()
         ledger = load_cost_ledger(self.path)
-        fetched = self.fetch()
         if fetched.get("modal_usd") is not None:
             theirs = load_cost_ledger(self.root / "production" / self.other_file)
             other = _container_usd(theirs) + float(theirs.get("legacy_usd") or 0.0)
             mine = max(0.0, float(fetched["modal_usd"]) - other)
             ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), mine)
+            booked = _container_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
+            ledger["untracked_usd"] = max(float(ledger.get("untracked_usd") or 0.0), mine - booked)
         self._save(ledger)
         status = {
             "spent_usd": ledger["spent_usd"],
@@ -201,12 +228,23 @@ class Budget:
             )
         entry_id = uuid.uuid4().hex
         ledger = load_cost_ledger(self.path)
+        now = self.clock()
+        for item in ledger.get("containers") or []:
+            if item.get("status") != "reserved" or item.get("owner") in {None, self.owner}:
+                continue
+            if float(item.get("expires_at") or 0.0) > now:
+                until = datetime.fromtimestamp(float(item["expires_at"]), timezone.utc).strftime("%H:%M UTC")
+                raise ConcurrentRun(
+                    f"別の実行が {item.get('name')} を予約している。終わるのを待つ（止まっていれば {until} に解ける）"
+                )
         ledger.setdefault("containers", []).append(
             {
                 "id": entry_id,
                 "name": name,
                 "kind": kind,
                 "status": "reserved",
+                "owner": self.owner,
+                "expires_at": now + timeout_sec + RESERVATION_GRACE_SEC,
                 "rate_usd_per_hour": rate,
                 "billed_usd": billed_usd(timeout_sec + SCALEDOWN_WINDOW_SEC, rate),
             }
@@ -277,7 +315,7 @@ def reconcile_modal_billing(root: Path, *, fetch=fetch_modal_app_cost) -> dict:
         "modal_usd": fetched.get("modal_usd"),
         "modal_report": fetched.get("modal_report"),
         "matched": fetched.get("matched", 0),
-        "note": "Modal の請求報告は時間単位。反映まで数分かかることがある。上限は台帳と報告の大きい方を使い、投影は 80 ドルで止める。",
+        "note": "Modal の請求報告は時間単位。反映まで数分かかることがある。上限は台帳の合計に報告が上回った分を足して使い、投影は 80 ドルで止める。",
     }
     if fetched.get("modal_error"):
         report["modal_error"] = fetched["modal_error"]

@@ -13,7 +13,7 @@ from pipeline.llm.predict import FEWSHOT, MAX_NEW_TOKENS, build_prompt, parse_pl
 
 def few_shot_examples(train_file: Path) -> list[dict]:
     """基準 C に前置する学習データの例。Modal の評価と同じ選び方。"""
-    rows = [json.loads(line) for line in train_file.read_text(encoding="utf-8").splitlines() if line]
+    rows = [json.loads(line) for line in train_file.read_text(encoding="utf-8").split("\n") if line]
     return split_by_plan(rows)[0][:FEWSHOT]
 
 

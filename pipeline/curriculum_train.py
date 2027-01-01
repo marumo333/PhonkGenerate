@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -151,9 +152,13 @@ def train_acoustic_chunk(
     batch_size = 2 if dry_run else 48
     state_path = progress_path(root, dry_run=dry_run)
     progress = load_progress(state_path)
+    out = train_dir(root, dry_run=dry_run) / "acoustic"
+    if dry_run:
+        # 乾式は毎回、学習の経路を通す。前の乾式の重みと進みは使わない。
+        shutil.rmtree(out, ignore_errors=True)
+        progress.pop("acoustic", None)
     acoustic_state = progress.get("acoustic") or {"phase": "draft", "draft_steps": 0, "diffusion_steps": 0, "draft_done": False}
     model = ShallowDiffusionAcoustic().to(device)
-    out = train_dir(root, dry_run=dry_run) / "acoustic"
     combined = out / "acoustic.pt"
     deadline = _stretch_deadline(container_started, dry_run)
     dataset = AcousticNpz(paths, frames)

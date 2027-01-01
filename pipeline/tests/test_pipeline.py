@@ -91,7 +91,7 @@ class FreesoundPolicyTest(unittest.TestCase):
 
     def test_gen_ai_preference(self):
         self.assertEqual(decide_gen_ai("no-additional-preferences")[0], "commercial")
-        self.assertEqual(decide_gen_ai("open-source-models")[0], "commercial")
+        self.assertEqual(decide_gen_ai("open-source-models")[0], "noncommercial")
         self.assertEqual(decide_gen_ai("noncommercial-open-source-models")[0], "noncommercial")
         self.assertEqual(decide_gen_ai("no-gen-ai")[0], "reject")
         self.assertEqual(decide_gen_ai(None)[0], "unverified")

@@ -22,7 +22,7 @@ APIv2 は鍵が要る。鍵は環境変数 `FREESOUND_API_KEY` からだけ読�
 | 設定 | 扱い |
 |---|---|
 | `no-additional-preferences` | CC0 なら商用側へ入れる |
-| `open-source-models` | このリポジトリは OSS なので、CC0 なら商用側へ入れる |
+| `open-source-models` | 非商用側へ入れる。公開するモデルは独自の利用条件で、オープンソースではない（2027-01-01 の利用者の決定） |
 | `noncommercial-open-source-models` | 非商用側へ入れる。商用の学習には使わない |
 | `no-gen-ai` | 取らない |
 | 設定が無い、または知らない値 | 取らない |
@@ -130,7 +130,7 @@ modal run --detach pipeline/modal_app.py --action run-curriculum
 
 `run-curriculum` は、レビューの指摘がゼロになり、乾式が済み、オーナーが「開始」と言ってから実行する。進め方は [operations.md](operations.md)。
 
-請求は、GPU の学習コンテナと CPU の用意・評価・外側のコンテナをすべて数える。外側は遠隔呼び出しの待ち時間を測るので、画像の取得と起動が入る。各関数の `scaledown_window` は下限の 2 秒で、その秒も台帳に足す。塊の前に Modal の請求報告を読み、台帳と報告の大きい方を使う。次の塊の投影が 80 ドルに達したら始めない。上限そのものは 85 ドルのまま。乾式のあと、台帳と報告を `production/billing-reconcile.json` に並べる。報告は時間単位で、反映まで数分かかることがある。手元の `modal run --detach` が切れても読めるよう、外側の要約は Volume の `production/run-summary.json` に書く。
+請求は、GPU の学習コンテナと CPU の用意・評価・外側のコンテナをすべて数える。外側は遠隔呼び出しの待ち時間を測るので、画像の取得と起動が入る。各関数の `scaledown_window` は下限の 2 秒で、その秒も台帳に足す。塊の前に Modal の請求報告を読み、台帳の合計に、報告が台帳を上回った分（下げない）を足して使う。次の塊の投影が 80 ドルに達したら始めない。上限そのものは 85 ドルのまま。乾式のあと、台帳と報告を `production/billing-reconcile.json` に並べる。報告は時間単位で、反映まで数分かかることがある。手元の `modal run --detach` が切れても読めるよう、外側の要約は Volume の `production/run-summary.json` に書く。
 
 ## 手元の段階 1
 

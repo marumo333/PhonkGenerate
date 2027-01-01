@@ -20,8 +20,10 @@ from pathlib import Path
 from pipeline.fsio import atomic_path, atomic_write_bytes
 
 API = "https://freesound.org/apiv2"
-COMMERCIAL_GEN_AI = {"no-additional-preferences", "open-source-models"}
-NONCOMMERCIAL_GEN_AI = {"noncommercial-open-source-models"}
+# 公開するモデルは独自の利用条件で、オープンソースではない。
+# オープンソースのモデルに限る設定の音は、商用の学習に入れない（2027-01-01 の利用者の決定）。
+COMMERCIAL_GEN_AI = {"no-additional-preferences"}
+NONCOMMERCIAL_GEN_AI = {"open-source-models", "noncommercial-open-source-models"}
 REJECT_GEN_AI = {"no-gen-ai"}
 RETRY_STATUS = {429, 500, 502, 503, 504}
 FIELDS = "id,name,tags,license,gen_ai_preference,previews,duration,username,ac_tempo,bpm"
@@ -56,7 +58,7 @@ def decide_gen_ai(preference: str | None) -> tuple[str, str | None]:
     if preference in REJECT_GEN_AI:
         return "reject", "投稿者が生成 AI の学習を拒んでいる"
     if preference in NONCOMMERCIAL_GEN_AI:
-        return "noncommercial", "非商用のオープンソースモデルに限る設定"
+        return "noncommercial", "オープンソースのモデルに限る設定"
     if preference in COMMERCIAL_GEN_AI:
         return "commercial", None
     return "unverified", f"知らない生成 AI の設定: {preference}"

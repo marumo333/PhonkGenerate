@@ -414,6 +414,74 @@ class RoundThreeTest(unittest.TestCase):
         self.assertEqual([row["reasons"] for row in rejected], [["malformed-record"]] * 5)
 
 
+class RoundFourTest(unittest.TestCase):
+    def budget(self, root: Path, *, modal_usd: float | None = None, now: float = 0.0):
+        from pipeline.billing import Budget
+
+        return Budget(root, clock=lambda: now, fetch=lambda: {"modal_usd": modal_usd, "matched": 0})
+
+    def seed(self, root: Path, usd: float) -> None:
+        path = root / "production" / "ledger.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"legacy_usd": usd, "containers": []}), encoding="utf-8")
+
+    def test_new_reservations_stack_on_top_of_a_higher_invoice(self):
+        from pipeline.billing import BudgetExceeded
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed(root, 60.0)
+            budget = self.budget(root, modal_usd=77.0)
+            # 3,600 秒で 2 ドル。請求の反映が止まっていても、2 つ目は 80 ドルの線で断る。
+            budget.reserve("a", "gpu", rate=2.0, timeout_sec=3598)
+            with self.assertRaises(BudgetExceeded):
+                budget.reserve("b", "gpu", rate=2.0, timeout_sec=3598)
+            self.assertAlmostEqual(budget.status()["spent_usd"], 79.0)
+
+    def test_second_outer_run_is_refused_until_the_reservation_expires(self):
+        from pipeline.billing import ConcurrentRun
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = self.budget(root)
+            first.reserve("train", "gpu", rate=1.0, timeout_sec=600)
+            first.reserve("evaluate", "gpu", rate=1.0, timeout_sec=600)
+            with self.assertRaises(ConcurrentRun):
+                self.budget(root).reserve("train", "gpu", rate=1.0, timeout_sec=600)
+            self.budget(root, now=1000.0).reserve("train", "gpu", rate=1.0, timeout_sec=600)
+
+    def test_every_dry_run_trains_the_acoustic_model_again(self):
+        import time
+
+        from pipeline.curriculum_train import train_acoustic_chunk
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "commercial" / "acoustic"
+            data.mkdir(parents=True)
+            np.savez(
+                data / "a.npz",
+                mel=np.zeros((40, 128), dtype=np.float32),
+                ph=np.array([1, 2]),
+                pitch=np.array([60, 62]),
+                dur=np.array([20, 20]),
+            )
+            ran = []
+            for _ in range(2):
+                report = train_acoustic_chunk(root, steps=None, dry_run=True, container_started=time.time())
+                ran.append(sum(row["steps_ran"] for row in report["phases"]))
+        self.assertEqual(ran, [2, 2])
+
+    def test_line_separators_inside_a_request_do_not_split_rows(self):
+        from pipeline.llm.ingest import load_plans
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plans.jsonl"
+            row = {"plan_id": "p", "plan": {"title": "a\u2028b\u0085c"}}
+            path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+            self.assertEqual(load_plans(path), {"p": row["plan"]})
+
+
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     member = tarfile.TarInfo(name)
     member.size = len(data)

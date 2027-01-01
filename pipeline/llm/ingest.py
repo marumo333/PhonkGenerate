@@ -48,7 +48,8 @@ def check_run_record(path: Path) -> dict:
 
 def load_plans(path: Path) -> dict[str, dict]:
     plans = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # splitlines は、文字列の中の U+2028 などでも行を割る。
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         row = json.loads(line)
@@ -137,7 +138,7 @@ def ingest_teacher(
     runs = []
     for path in sorted(teacher_dir.glob("*.jsonl")):
         runs.append(check_run_record(path))
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 records.append(parse_record(line))
     pairs, rejected = records_to_pairs(plans, records)

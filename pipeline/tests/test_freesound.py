@@ -174,7 +174,7 @@ class FreesoundDownloadTest(unittest.TestCase):
             "id": 884930,
             "username": "uesdmy",
             "license": "Creative Commons 0",
-            "gen_ai_preference": "open-source-models",
+            "gen_ai_preference": "no-additional-preferences",
             "previews": {"preview-hq-mp3": "https://cdn.example/884930.mp3"},
         }
         skipped = {
@@ -215,7 +215,7 @@ class FreesoundDownloadTest(unittest.TestCase):
         kept = items["freesound-884930"]
         self.assertEqual(kept["username"], "uesdmy")
         self.assertEqual(kept["license"], "CC0-1.0")
-        self.assertEqual(kept["gen_ai_preference"], "open-source-models")
+        self.assertEqual(kept["gen_ai_preference"], "no-additional-preferences")
         self.assertEqual(kept["status"], "downloaded")
         self.assertTrue(str(kept["path"]).endswith(".wav"))
         blocked = items["freesound-684852"]
