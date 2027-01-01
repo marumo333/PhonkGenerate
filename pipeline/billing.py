@@ -170,6 +170,8 @@ class Budget:
         self.fetch = fetch
         self.clock = clock
         self.owner = _run_owner()
+        # 曲プラン LLM の枠で、始める前からあった差額。音声の枠が持つ。
+        self._earlier_gap: float | None = None
         self._last_tick = clock()
 
     @property
@@ -190,10 +192,19 @@ class Budget:
         if fetched.get("modal_usd") is not None:
             theirs = load_cost_ledger(self.root / "production" / self.other_file)
             other = _container_usd(theirs) + float(theirs.get("legacy_usd") or 0.0)
-            mine = max(0.0, float(fetched["modal_usd"]) - other)
-            ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), mine)
             booked = _container_usd(ledger) + float(ledger.get("legacy_usd") or 0.0)
-            ledger["untracked_usd"] = max(float(ledger.get("untracked_usd") or 0.0), mine - booked)
+            known = float(ledger.get("untracked_usd") or 0.0)
+            # どちらの台帳にも無い請求。2 つの枠の両方には載せない。
+            gap = float(fetched["modal_usd"]) - other - booked
+            if self.ledger_file == LLM_LEDGER:
+                # 始める前からの差額は音声が持つ。LLM には実行中に増えた分だけを付ける。
+                if self._earlier_gap is None:
+                    self._earlier_gap = max(0.0, gap - known)
+                gap -= self._earlier_gap
+            else:
+                gap -= float(theirs.get("untracked_usd") or 0.0)
+            ledger["untracked_usd"] = max(known, gap)
+            ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), booked + max(0.0, gap))
         self._save(ledger)
         status = {
             "spent_usd": ledger["spent_usd"],

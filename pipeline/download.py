@@ -180,6 +180,11 @@ def _block_item(manifest: dict, item_id: str, source_url: str, reason: str) -> N
     )
 
 
+def _drop_commercial_audio(root: Path, item_id: str) -> None:
+    for suffix in (".mp3", ".wav"):
+        (root / "commercial" / "raw" / f"{item_id}{suffix}").unlink(missing_ok=True)
+
+
 def _ingest_freesound(
     root: Path,
     manifest: dict,
@@ -206,8 +211,7 @@ def _ingest_freesound(
     }
     if mapped != "CC0-1.0" or decision != "commercial":
         # 前は商用で取った音でも、いまの設定が商用でなければ残さない。
-        for suffix in (".mp3", ".wav"):
-            (root / "commercial" / "raw" / f"{item_id}{suffix}").unlink(missing_ok=True)
+        _drop_commercial_audio(root, item_id)
     if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
         upsert(
             manifest,
@@ -311,8 +315,7 @@ def _recheck_freesound(
         try:
             meta = fetch_sound(sound_id, key)
         except FreesoundItemError as error:
-            for suffix in (".mp3", ".wav"):
-                (root / "commercial" / "raw" / f"{row['id']}{suffix}").unlink(missing_ok=True)
+            _drop_commercial_audio(root, row["id"])
             _block_item(manifest, row["id"], row["source_url"], str(error))
             continue
         split = _ingest_freesound(
@@ -357,6 +360,7 @@ def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: 
         try:
             meta = fetch_sound(int(sound["sound_id"]), key)
         except FreesoundItemError as error:
+            _drop_commercial_audio(root, sound["id"])
             _block_item(manifest, sound["id"], sound["url"], str(error))
             continue
         split = _ingest_freesound(

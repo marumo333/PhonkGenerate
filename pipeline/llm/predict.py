@@ -47,7 +47,9 @@ def transformers_predictor(model, tokenizer, *, examples: list[dict] | None = No
     import torch
 
     def predict(request: str) -> dict | None:
-        batch = tokenizer(build_prompt(request, examples), return_tensors="pt").to(model.device)
+        batch = tokenizer(build_prompt(request, examples), return_tensors="pt", return_token_type_ids=False).to(
+            model.device
+        )
         with torch.no_grad():
             output = model.generate(
                 **batch,

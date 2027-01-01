@@ -86,7 +86,8 @@ COMPOSERS: tuple[tuple[int, str], ...] = (
 )
 NAMES = {name: year for year, names in COMPOSERS for name in names.split("|")}
 # 名前の後ろの生没年だけを外す。数字の無い括弧は、編曲者の名かもしれないので残す。
-LIFE_SPAN = re.compile(r"\([^()a-z]*\d{3,4}[^()a-z]*\)")
+# 括弧の中は、数字と生没年に使う記号だけ。どの言語でも、文字があれば残す。
+LIFE_SPAN = re.compile(r"\([\d\s\-–—.,?~]*\d{3,4}[\d\s\-–—.,?~]*\)")
 
 
 def normalize_composer(text: str) -> str:

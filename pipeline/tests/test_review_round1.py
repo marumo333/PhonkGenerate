@@ -472,6 +472,34 @@ class RoundFourTest(unittest.TestCase):
                 ran.append(sum(row["steps_ran"] for row in report["phases"]))
         self.assertEqual(ran, [2, 2])
 
+    def test_one_unbilled_gap_is_not_charged_to_both_budgets(self):
+        from pipeline.billing import LLM_LEDGER, Budget
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed(root, 40.0)
+            invoice = [49.0]
+
+            def budget(ledger_file):
+                return Budget(
+                    root, ledger_file=ledger_file, fetch=lambda: {"modal_usd": invoice[0], "matched": 0}
+                )
+
+            llm = budget(LLM_LEDGER)
+            self.assertAlmostEqual(llm.status()["spent_usd"], 0.0)
+            self.assertAlmostEqual(budget("ledger.json").status()["spent_usd"], 49.0)
+            # LLM の実行中に増えた分は LLM に付く。
+            invoice[0] = 51.0
+            self.assertAlmostEqual(llm.status()["spent_usd"], 2.0)
+            self.assertAlmostEqual(budget("ledger.json").status()["spent_usd"], 49.0)
+
+    def test_parentheses_with_letters_are_not_a_life_span(self):
+        from pipeline.pd_composers import death_year
+
+        self.assertEqual(death_year("Frédéric Chopin (1810-1849)"), 1849)
+        for name in ("Frédéric Chopin (편곡 2015)", "J.S. Bach (обр. Иванов 1999)", "J.S. Bach (編曲 2001)"):
+            self.assertIsNone(death_year(name), name)
+
     def test_line_separators_inside_a_request_do_not_split_rows(self):
         from pipeline.llm.ingest import load_plans
 
