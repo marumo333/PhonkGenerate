@@ -10,6 +10,7 @@ Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)
 学習計画: [training-plan.md](training-plan.md)  
 学習パイプライン: [training-pipeline.md](training-pipeline.md)  
 形式検査: [formal-verification.md](formal-verification.md)  
+評価の道具: [evaluation.md](evaluation.md)  
 PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 
 ## 手順
@@ -224,6 +225,26 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 結果: 5 曲の SHA-256 を台帳に残した。CPU 学習の損失は 0.696 から 0.594。再開の煙試験は検査で通した。Lean 4 で、段階の順、非商用の排除、85 ドル上限、微調整ゲートを証明した。
 - 限界: FMA の曲はドラムだけのループではない。段階 1 のモデルは 13,443 パラメータの煙試験用。つくよみちゃんの WAV レンダリングは、公式の画面なし CLI が無いため TODO。PDMX の書庫と Lem の音声は未取得。
 - 判定: 採用（段階 1 の入口として）。段階 1 の品質合格は保留。
+
+### 2027-01-01 15:45 JST 生成曲の評価に使う道具を決める
+
+- 問い: 生成曲の評価に、どのライブラリを使ってよいか。
+- 原則: 測ってから決める。借り物は条件が合うときだけ使う。
+- 指標: [project-goals.md](project-goals.md) の全体指標。合格線は TBD のまま。
+- 条件: 利用者の決定。Python 3.13.18 での動作確認は利用者の記録であり、この作業では再測定していない。
+- 結果: 大きな組織が運用または支援する Transformers、PyTorch、NumPy、SciPy を使う。例外は librosa 1.1.0 と mir_eval 0.8.2。役割と、使わない道具と理由は [evaluation.md](evaluation.md)。段階 1〜2 は librosa と mir_eval と自前指標。段階 3〜4 は pYIN と mir_eval と Whisper。段階 5 は CLAP と自前 FAD と librosa。最終判断は聴取。声の自然さに MOS モデルは使わない。
+- 限界: この環境は Python 3.12 で、librosa と mir_eval は入れていない。評価の数値はまだ無い。
+- 判定: 採用。
+
+### 2027-01-01 15:45 JST 形式検査の本線は未決定のまま Lean を閉じる
+
+- 問い: 形式検査を Lean 4 と TLA+ のどちらで続けるか。
+- 原則: 測ってから決める。
+- 指標: なし。道具の選択。
+- 条件: 利用者から、まだ相談中だと伝えられた。
+- 結果: Lean 4 は `formal/` に閉じ、学習コードから import しない。TLA+ に替えるときは `formal/` と検査の呼び出しだけを差し替える。
+- 限界: TLA+ の仕様はまだ無い。
+- 判定: 保留（本線の選択）。Lean を隔離する方針は採用。
 
 ### 未着手 推論エンジンの比較
 

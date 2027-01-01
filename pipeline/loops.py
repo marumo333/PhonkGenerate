@@ -12,7 +12,9 @@ BANDS = 3  # 低域・中域・高域のオンセット有無
 
 
 def decode_mono(path: Path, sample_rate: int = 22050) -> np.ndarray:
-    """ffmpeg でモノラルにする。mp3 も wav も扱う。"""
+    """モノラルにする。wav は標準ライブラリで読み、それ以外は ffmpeg を使う。"""
+    if path.suffix.lower() == ".wav":
+        return _read_wav(path, sample_rate)
     command = [
         "ffmpeg",
         "-v",
@@ -32,6 +34,28 @@ def decode_mono(path: Path, sample_rate: int = 22050) -> np.ndarray:
     if audio.size == 0:
         raise ValueError(f"音声が空: {path}")
     return audio
+
+
+def _read_wav(path: Path, sample_rate: int) -> np.ndarray:
+    with wave.open(str(path), "rb") as handle:
+        channels = handle.getnchannels()
+        width = handle.getsampwidth()
+        rate = handle.getframerate()
+        frames = handle.readframes(handle.getnframes())
+    if width != 2:
+        raise ValueError(f"16bit 以外の wav は ffmpeg が必要: {path}")
+    pcm = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels).mean(axis=1)
+    if rate != sample_rate and pcm.size:
+        duration = pcm.size / rate
+        target = max(1, int(round(duration * sample_rate)))
+        source_x = np.linspace(0.0, 1.0, pcm.size, endpoint=False)
+        target_x = np.linspace(0.0, 1.0, target, endpoint=False)
+        pcm = np.interp(target_x, source_x, pcm).astype(np.float32)
+    if pcm.size == 0:
+        raise ValueError(f"音声が空: {path}")
+    return pcm
 
 
 def onset_grid(audio: np.ndarray, sample_rate: int = 22050, bars: int = 8) -> np.ndarray:

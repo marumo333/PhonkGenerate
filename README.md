@@ -13,7 +13,8 @@
 | [docs/research/datasets.md](docs/research/datasets.md) | 日本語歌声と Phonk 学習データの調査 |
 | [docs/operations.md](docs/operations.md) | `main` への入れ方と検査 |
 | [docs/training-pipeline.md](docs/training-pipeline.md) | 学習パイプラインの動かし方 |
-| [docs/formal-verification.md](docs/formal-verification.md) | Lean 4 で確かめる不変条件 |
+| [docs/formal-verification.md](docs/formal-verification.md) | 形式検査。Lean 4 は差し替え可能な形で置いている |
+| [docs/evaluation.md](docs/evaluation.md) | 生成曲の評価に使う道具 |
 
 エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
 

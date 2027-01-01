@@ -5,11 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from pipeline.cost import allow_step, cost_usd, would_exceed
 from pipeline.curriculum import finetune_allowed, stage_allowed
 from pipeline.pdmx import split_rows
 from pipeline.render_tsukuyomi import labels_from_ust, parse_ust
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assert_commercial_clean, assign_split
+from pipeline.evaluate import chroma_key, frechet_distance, rhythm_regularity, scale_hit_rate
 from pipeline.stage1 import smoke
 
 
@@ -84,6 +87,17 @@ class RenderLabelTest(unittest.TestCase):
             self.assertEqual(labels["labels"][0]["note"], 60)
             with self.assertRaises(ValueError):
                 labels_from_ust(path, "cover-video")
+
+
+class EvaluateTest(unittest.TestCase):
+    def test_numpy_metrics(self):
+        chroma = np.zeros(12)
+        chroma[9] = 1
+        self.assertEqual(chroma_key(chroma), 9)
+        self.assertEqual(scale_hit_rate(np.array([60, 62, 64]), {0, 2, 4}), 1.0)
+        self.assertLess(rhythm_regularity(np.array([0.0, 0.5, 1.0, 1.5])), 1e-9)
+        same = np.eye(4)
+        self.assertLess(abs(frechet_distance(same, same)), 1e-6)
 
 
 class Stage1SmokeTest(unittest.TestCase):

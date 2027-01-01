@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from pipeline.download import download_lem_metadata, download_pdmx_archive, download_stage1
+from pipeline.evaluate import optional_versions
 from pipeline.stage1 import smoke, train_stage1
 
 
@@ -36,6 +37,8 @@ def main() -> None:
         print(json.dumps(report, indent=2))
     elif args.command == "download-lem-meta":
         print(json.dumps(download_lem_metadata(root), ensure_ascii=False, indent=2))
+    elif args.command == "eval-tools":
+        print(json.dumps(optional_versions(), indent=2))
     elif args.command == "download-pdmx":
         print(json.dumps(download_pdmx_archive(root), ensure_ascii=False, indent=2))
     else:

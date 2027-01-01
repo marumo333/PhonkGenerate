@@ -2,7 +2,7 @@
 
 成功の測り方。数値の合格線が決まっていない項目は **TBD** とする。測り方の細部が未決のものも TBD とする。原則は [design-principles.md](design-principles.md)、構成は [architecture.md](architecture.md)。
 
-測定は、同じ入力・同じ端末・同じ手順で繰り返せる形で残す。端末の基準は、ユニファイドメモリ 16GB の Mac（M5）。
+測定は、同じ入力・同じ端末・同じ手順で繰り返せる形で残す。端末の基準は、ユニファイドメモリ 16GB の Mac（M5）。評価に使う道具は [evaluation.md](evaluation.md)。
 
 ## プロジェクト全体
 
