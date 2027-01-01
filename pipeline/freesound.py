@@ -20,8 +20,11 @@ COMMERCIAL_GEN_AI = {"no-additional-preferences", "open-source-models"}
 NONCOMMERCIAL_GEN_AI = {"noncommercial-open-source-models"}
 REJECT_GEN_AI = {"no-gen-ai"}
 RETRY_STATUS = {429, 500, 502, 503, 504}
-FIELDS = "id,name,license,gen_ai_preference,previews,duration,username"
+FIELDS = "id,name,tags,license,gen_ai_preference,previews,duration,username,ac_tempo,bpm"
+FIELDS_WITHOUT_AC_TEMPO = "id,name,tags,license,gen_ai_preference,previews,duration,username,bpm"
 CC0_FILTER = 'license:"Creative Commons 0"'
+LOOP_FILTER = 'license:"Creative Commons 0" duration:[1 TO 32]'
+# 現行の解析文書は bpm を載せる。ac_tempo は取れたときだけ使う。
 
 
 def api_key() -> str | None:
@@ -105,27 +108,61 @@ class FreesoundClient:
     def get_json(self, url: str) -> dict:
         return json.loads(self.get_bytes(url).decode("utf-8"))
 
-    def search_cc0(self, query: str, *, page_size: int = 15) -> list[dict]:
-        params = urllib.parse.urlencode(
-            {
-                "query": query,
-                "filter": CC0_FILTER,
-                "fields": FIELDS,
-                "page_size": page_size,
-            }
-        )
-        payload = self.get_json(f"{API}/search/?{params}")
+    def search_cc0(self, query: str, *, page_size: int = 15, page: int = 1, loop_filter: bool = False) -> list[dict]:
+        sounds, _next = self.search_cc0_page(query, page_size=page_size, page=page, loop_filter=loop_filter)
+        return sounds
+
+    def search_cc0_page(
+        self,
+        query: str,
+        *,
+        page_size: int = 15,
+        page: int = 1,
+        loop_filter: bool = False,
+    ) -> tuple[list[dict], str | None]:
+        fields = FIELDS
+        try:
+            payload = self._search_payload(query, fields=fields, page_size=page_size, page=page, loop_filter=loop_filter)
+        except RuntimeError as error:
+            if "HTTP 400" not in str(error):
+                raise
+            payload = self._search_payload(
+                query,
+                fields=FIELDS_WITHOUT_AC_TEMPO,
+                page_size=page_size,
+                page=page,
+                loop_filter=loop_filter,
+            )
         results = payload.get("results") or []
         kept = []
         for sound in results:
             if license_id(str(sound.get("license", ""))) != "CC0-1.0":
                 continue
             kept.append(sound)
-        return kept
+        nxt = payload.get("next")
+        return kept, nxt if isinstance(nxt, str) else None
+
+    def _search_payload(self, query: str, *, fields: str, page_size: int, page: int, loop_filter: bool) -> dict:
+        params = urllib.parse.urlencode(
+            {
+                "query": query,
+                "filter": LOOP_FILTER if loop_filter else CC0_FILTER,
+                "fields": fields,
+                "page_size": page_size,
+                "page": page,
+            }
+        )
+        return self.get_json(f"{API}/search/?{params}")
 
     def fetch_sound(self, sound_id: int) -> dict:
         params = urllib.parse.urlencode({"fields": FIELDS})
-        return self.get_json(f"{API}/sounds/{sound_id}/?{params}")
+        try:
+            return self.get_json(f"{API}/sounds/{sound_id}/?{params}")
+        except RuntimeError as error:
+            if "HTTP 400" not in str(error):
+                raise
+            fallback = urllib.parse.urlencode({"fields": FIELDS_WITHOUT_AC_TEMPO})
+            return self.get_json(f"{API}/sounds/{sound_id}/?{fallback}")
 
 
 _CLIENT = FreesoundClient()

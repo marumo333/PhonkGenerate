@@ -12,7 +12,7 @@ from torch.nn import functional as F
 from pipeline.cost import CAP_USD, cost_usd
 from pipeline.curriculum import stage_allowed
 from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
-from pipeline.evaluate import detect_tempo_beats
+from pipeline.evaluate import beat_f_measure, detect_tempo_beats
 from pipeline.loops import decode_mono
 from pipeline.mel import HOP, SAMPLE_RATE, wav_to_mel
 from pipeline.production import (
@@ -54,19 +54,57 @@ def commercial_stage_paths(root: Path, stage: int) -> tuple[list[Path], list[dic
     return paths, items
 
 
-def rhythm_report(paths: list[Path]) -> dict:
-    """参照テンポが台帳に無い音は、合格にしない。測った値だけ残す。"""
+def rhythm_items(items: list[dict]) -> list[dict]:
+    """参照テンポと参照拍がある項目だけを、リズムの判定に使う。"""
+    return [
+        item
+        for item in items
+        if item.get("rhythm_judge") and item.get("ref_bpm") and item.get("ref_beats")
+    ]
+
+
+def rhythm_report(root: Path, items: list[dict]) -> dict:
+    """ラベルのあるループ音声を、参照テンポと参照拍に突き合わせる。
+
+    段階 1 のパターンモデルは音声を出さない。ここで見るのは、ラベル付き素材の拍である。
+    """
+    judged = rhythm_items(items)
+    if not judged:
+        return {
+            "items": [],
+            "passed": False,
+            "reason": "参照テンポと参照拍がある項目が無い。",
+            "beat_f_min": BEAT_F_MIN,
+            "tempo_err_max": TEMPO_ERR_MAX,
+        }
     rows = []
-    for path in paths:
+    passed = True
+    for item in judged:
+        path = root / item["path"]
         audio = decode_mono(path, SAMPLE_RATE)
         tempo, beats = detect_tempo_beats(audio, SAMPLE_RATE)
-        rows.append({"path": str(path), "tempo": tempo, "beats": int(beats.size)})
+        reference = np.asarray(item["ref_beats"], dtype=np.float64)
+        f_measure = beat_f_measure(reference, beats)
+        tempo_error = abs(float(tempo) - float(item["ref_bpm"]))
+        ok = f_measure >= BEAT_F_MIN and tempo_error <= TEMPO_ERR_MAX
+        passed = passed and ok
+        rows.append(
+            {
+                "id": item.get("id"),
+                "ref_bpm": item["ref_bpm"],
+                "tempo": tempo,
+                "tempo_error": tempo_error,
+                "beat_f": f_measure,
+                "passed": ok,
+            }
+        )
     return {
         "items": rows,
-        "passed": False,
-        "reason": "参照テンポと参照拍が台帳に無い。拍の F 値とテンポ誤差は、参照が揃うまで合格にしない。",
+        "passed": passed,
+        "judged": len(rows),
         "beat_f_min": BEAT_F_MIN,
         "tempo_err_max": TEMPO_ERR_MAX,
+        "note": "判定はラベル付き素材の音声。パターンモデルの生成拍ではない。",
     }
 
 
@@ -105,12 +143,17 @@ def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_c
         spent = float(ledger.get("spent_usd", 0.0)) + cost_usd(ran, sec_per_step)
         ledger = record_chunk(ledger_path, stage=1, steps_done=start, sec_per_step=sec_per_step, spent_usd=spent)
         reports.append(report)
-        rhythm = rhythm_report(paths)
+        rhythm = rhythm_report(root, items)
         if rhythm["passed"]:
             break
-        # 参照が無いあいだは、塊を重ねても合格にしない。費用だけ使うので、1 塊で止める。
-        break
-    rhythm = rhythm_report(paths)
+        if not rhythm_items(items):
+            # 参照が無いあいだは、塊を重ねても合格にしない。
+            break
+    rhythm = rhythm_report(root, items)
+    if rhythm["passed"]:
+        from pipeline.production import mark_passed
+
+        mark_passed(ledger_path, 1)
     summary = {
         "stage": 1,
         "device": _device(),

@@ -10,6 +10,7 @@ Freesound を取る prepare-stage1 は、Modal Secret `freesound` を読む。
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import modal
@@ -33,7 +34,7 @@ freesound_secret = modal.Secret.from_name("freesound")
     image=image,
     cpu=2.0,
     memory=16384,
-    timeout=1800,
+    timeout=7200,
     volumes={"/data": commercial},
     secrets=[freesound_secret],
 )
@@ -47,7 +48,12 @@ def prepare_stage1() -> dict:
         for item in manifest["items"]
         if item.get("stage") == 1 and item.get("status") == "downloaded" and item.get("split") == "commercial"
     ]
-    return {"items": len(manifest["items"]), "stage1_commercial": len(downloaded)}
+    labeled = [item for item in downloaded if item.get("rhythm_judge") and item.get("ref_bpm")]
+    return {
+        "items": len(manifest["items"]),
+        "stage1_commercial": len(downloaded),
+        "stage1_labeled": len(labeled),
+    }
 
 
 @app.function(
@@ -146,6 +152,25 @@ def train_vocoder_a100() -> dict:
     return report
 
 
+@app.function(
+    image=image,
+    gpu="A100",
+    cpu=2.0,
+    memory=16384,
+    timeout=3600,
+    volumes={"/data": commercial},
+)
+def bench_a100() -> dict:
+    from pipeline.bench import bench_a100 as run_bench
+
+    report = run_bench()
+    out = Path("/data/production/bench-a100.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    commercial.commit()
+    return report
+
+
 @app.local_entrypoint()
 def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
@@ -169,7 +194,9 @@ def main(action: str = "stage1-smoke", steps: int = 20):
 
         run_preflight(require_lean=True)
         print(train_vocoder_a100.remote())
+    elif action == "bench-a100":
+        print(bench_a100.remote())
     else:
         raise SystemExit(
-            "action は prepare-stage1 / stage1-smoke / stage1-train / train-stage1-a100 / train-acoustic-a100 / train-vocoder-a100"
+            "action は prepare-stage1 / stage1-smoke / stage1-train / train-stage1-a100 / train-acoustic-a100 / train-vocoder-a100 / bench-a100"
         )

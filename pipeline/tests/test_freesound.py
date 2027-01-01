@@ -194,6 +194,7 @@ class FreesoundDownloadTest(unittest.TestCase):
                 mock.patch("pipeline.download.fetch", return_value="abc"),
                 mock.patch("pipeline.download.duration_seconds", return_value=1.0),
                 mock.patch("pipeline.download.fetch_sound", side_effect=fake_fetch),
+                mock.patch("pipeline.freesound.FreesoundClient.search_cc0_page", return_value=([], None)),
                 mock.patch("pipeline.download.download_preview"),
                 mock.patch("pipeline.download.preview_to_wav") as convert,
             ):

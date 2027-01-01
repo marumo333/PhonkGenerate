@@ -50,6 +50,22 @@ BLOCKED_SOURCES = [
     },
 ]
 
+# 段階 1 の検索語。CC0 と長さの絞り込みは取得側で付ける。
+STAGE1_QUERIES = [
+    "phonk drum loop",
+    "drift phonk",
+    "brazilian phonk",
+    "funk carioca",
+    "baile funk",
+    "montagem",
+    "cowbell loop",
+    "808 loop",
+    "phonk cowbell",
+    "brazilian funk drum loop",
+]
+# 商用に入れる Freesound ループの上限。200〜400 のあいだ。
+FREESOUND_LOOP_CAP = 300
+
 # ページは CC0。生成 AI の設定は公開 HTML に無く、APIv2 の鍵が要る。
 FREESOUND_SOUNDS = [
     {

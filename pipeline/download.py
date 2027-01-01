@@ -6,6 +6,7 @@ import urllib.request
 from pathlib import Path
 
 from pipeline.freesound import (
+    FreesoundClient,
     api_key,
     decide_gen_ai,
     download_preview,
@@ -16,7 +17,18 @@ from pipeline.freesound import (
 )
 from pipeline.manifest import load_manifest, save_manifest, sha256_file, upsert
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assign_split
-from pipeline.sources import BLOCKED_SOURCES, FMA_TRACKS, FREESOUND_SOUNDS, LEM_META, PDMX_ARCHIVE, TSUKUYOMI_ZIP
+from pipeline.sources import (
+    BLOCKED_SOURCES,
+    FMA_TRACKS,
+    FREESOUND_LOOP_CAP,
+    FREESOUND_SOUNDS,
+    LEM_META,
+    PDMX_ARCHIVE,
+    STAGE1_QUERIES,
+    TSUKUYOMI_ZIP,
+)
+from pipeline.synth_loops import write_stage1_loops
+from pipeline.tempo import accept_tempo_label, read_ac_tempo
 
 
 def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
@@ -81,8 +93,14 @@ def download_stage1(root: Path) -> dict:
                 "stage": 1,
                 "status": "downloaded",
                 "duration_sec": duration_seconds(dest),
+                "rhythm_judge": False,
+                "label_note": "FMA の曲には、信頼できる参照テンポが無い。学習だけに使い、リズムの判定には入れない。",
             },
         )
+    for item in write_stage1_loops(root):
+        path = root / item["path"]
+        item["sha256"] = sha256_file(path)
+        upsert(manifest, item)
     _download_freesound(root, manifest)
     for blocked in BLOCKED_SOURCES:
         upsert(
@@ -102,78 +120,152 @@ def download_stage1(root: Path) -> dict:
     return manifest
 
 
-def _download_freesound(root: Path, manifest: dict) -> None:
-    """鍵があるときだけ、CC0 かつ生成 AI の設定が許す音を取る。原音は OAuth2 が要るのでプレビューを取る。"""
-    key = api_key()
+def _label_fields(meta: dict, duration_sec: float | None) -> dict:
+    tags = meta.get("tags") if isinstance(meta.get("tags"), list) else []
+    label = accept_tempo_label(
+        name=str(meta.get("name") or ""),
+        tags=[str(tag) for tag in tags],
+        duration_sec=duration_sec,
+        ac_tempo=read_ac_tempo(meta),
+    )
+    if label is None:
+        return {"rhythm_judge": False, "ref_bpm": None, "ref_beats": None}
+    return label
+
+
+def _ingest_freesound(root: Path, manifest: dict, meta: dict, *, item_id: str, source_url: str) -> str | None:
+    """1 件を台帳へ入れる。商用に入れたら commercial、それ以外は None。"""
     raw = root / "commercial" / "raw"
     noncommercial_raw = root / "noncommercial" / "raw"
-    for sound in FREESOUND_SOUNDS:
-        base = {
-            "id": sound["id"],
-            "source_url": sound["url"],
-            "license": sound["license"],
-            "username": None,
-            "gen_ai_preference": None,
-            "stage": 1,
-        }
-        if key is None:
-            upsert(
-                manifest,
-                {
-                    **base,
-                    "sha256": None,
-                    "split": assign_split(license_id=sound["license"]),
-                    "status": "blocked",
-                    "reason": "FREESOUND_API_KEY が無い。利用者が鍵を置く必要がある。生成 AI の設定も鍵が無いと読めない。",
-                },
-            )
-            continue
-        meta = fetch_sound(int(sound["sound_id"]), key)
-        mapped = license_id(str(meta.get("license", "")))
-        preference = meta.get("gen_ai_preference")
-        username = meta.get("username")
-        decision, reason = decide_gen_ai(preference if isinstance(preference, str) else None)
-        recorded = {
-            **base,
-            "username": username,
-            "gen_ai_preference": preference,
-            "license": mapped or str(meta.get("license")),
-        }
-        if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
-            upsert(
-                manifest,
-                {
-                    **recorded,
-                    "sha256": None,
-                    "split": NONCOMMERCIAL,
-                    "status": "blocked",
-                    "reason": reason or "CC0 ではない",
-                },
-            )
-            continue
-        split = COMMERCIAL if decision == "commercial" else NONCOMMERCIAL
-        dest_dir = raw if split == COMMERCIAL else noncommercial_raw
-        preview = dest_dir / f"{sound['id']}.mp3"
-        dest = dest_dir / f"{sound['id']}.wav"
-        if not dest.exists():
-            if not preview.exists():
-                download_preview(preview_url(meta), preview)
-            preview_to_wav(preview, dest)
+    mapped = license_id(str(meta.get("license", "")))
+    preference = meta.get("gen_ai_preference")
+    decision, reason = decide_gen_ai(preference if isinstance(preference, str) else None)
+    recorded = {
+        "id": item_id,
+        "source_url": source_url,
+        "username": meta.get("username"),
+        "gen_ai_preference": preference,
+        "license": mapped or str(meta.get("license")),
+        "name": meta.get("name"),
+        "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+        "stage": 1,
+    }
+    if mapped != "CC0-1.0" or decision in {"reject", "unverified"}:
         upsert(
             manifest,
             {
                 **recorded,
-                "license": "CC0-1.0",
-                "sha256": sha256_file(dest),
-                "path": str(dest.relative_to(root)),
-                "split": split,
-                "status": "downloaded",
-                "quality": "preview-hq-mp3",
-                "sample_rate": 44100,
-                "duration_sec": duration_seconds(dest),
-                "note": "原音の WAV は OAuth2 が要る。API キーで取れる HQ プレビューを 44.1 kHz の WAV にした。",
+                "sha256": None,
+                "split": NONCOMMERCIAL,
+                "status": "blocked",
+                "reason": reason or "CC0 ではない",
+                "rhythm_judge": False,
             },
         )
+        return None
+    split = COMMERCIAL if decision == "commercial" else NONCOMMERCIAL
+    dest_dir = raw if split == COMMERCIAL else noncommercial_raw
+    preview = dest_dir / f"{item_id}.mp3"
+    dest = dest_dir / f"{item_id}.wav"
+    if not dest.exists():
+        if not preview.exists():
+            download_preview(preview_url(meta), preview)
+        preview_to_wav(preview, dest)
+    duration = duration_seconds(dest)
+    upsert(
+        manifest,
+        {
+            **recorded,
+            "license": "CC0-1.0",
+            "sha256": sha256_file(dest),
+            "path": str(dest.relative_to(root)),
+            "split": split,
+            "status": "downloaded",
+            "quality": "preview-hq-mp3",
+            "sample_rate": 44100,
+            "duration_sec": duration,
+            "note": "原音の WAV は OAuth2 が要る。API キーで取れる HQ プレビューを 44.1 kHz の WAV にした。",
+            **_label_fields(meta, duration),
+        },
+    )
+    return split
+
+
+def _search_stage1_sounds(client: FreesoundClient, seen: set[int], cap: int) -> list[dict]:
+    found = []
+    for query in STAGE1_QUERIES:
+        page = 1
+        while len(seen) + len(found) < cap:
+            batch, nxt = client.search_cc0_page(query, page_size=150, page=page, loop_filter=True)
+            if not batch:
+                break
+            for sound in batch:
+                sound_id = int(sound["id"])
+                if sound_id in seen:
+                    continue
+                seen.add(sound_id)
+                found.append(sound)
+                if len(seen) >= cap:
+                    break
+            if not nxt or len(seen) >= cap:
+                break
+            page += 1
+        if len(seen) >= cap:
+            break
+    return found
+
+
+def _download_freesound(root: Path, manifest: dict) -> None:
+    """鍵があるときだけ、CC0 かつ生成 AI の設定が許す音を取る。原音は OAuth2 が要るのでプレビューを取る。"""
+    key = api_key()
+    if key is None:
+        for sound in FREESOUND_SOUNDS:
+            upsert(
+                manifest,
+                {
+                    "id": sound["id"],
+                    "source_url": sound["url"],
+                    "license": sound["license"],
+                    "username": None,
+                    "gen_ai_preference": None,
+                    "sha256": None,
+                    "split": assign_split(license_id=sound["license"]),
+                    "stage": 1,
+                    "status": "blocked",
+                    "reason": "FREESOUND_API_KEY が無い。利用者が鍵を置く必要がある。生成 AI の設定も鍵が無いと読めない。",
+                    "rhythm_judge": False,
+                },
+            )
+        return
+    seen: set[int] = set()
+    commercial_count = 0
+    for sound in FREESOUND_SOUNDS:
+        meta = fetch_sound(int(sound["sound_id"]), key)
+        seen.add(int(sound["sound_id"]))
+        split = _ingest_freesound(
+            root,
+            manifest,
+            meta,
+            item_id=sound["id"],
+            source_url=sound["url"],
+        )
+        if split == COMMERCIAL:
+            commercial_count += 1
+    client = FreesoundClient()
+    for meta in _search_stage1_sounds(client, seen, FREESOUND_LOOP_CAP):
+        if commercial_count >= FREESOUND_LOOP_CAP:
+            break
+        sound_id = int(meta["id"])
+        username = meta.get("username") or "unknown"
+        split = _ingest_freesound(
+            root,
+            manifest,
+            meta,
+            item_id=f"freesound-{sound_id}",
+            source_url=f"https://freesound.org/people/{username}/sounds/{sound_id}/",
+        )
+        if split == COMMERCIAL:
+            commercial_count += 1
 
 
 def download_lem_metadata(root: Path) -> dict:
