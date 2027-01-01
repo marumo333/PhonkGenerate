@@ -82,14 +82,25 @@ FREESOUND_SOUNDS = [
     },
 ]
 
-PDMX_ARCHIVE = {
-    "id": "pdmx-openmusic-tar",
-    "url": "https://huggingface.co/datasets/openmusic/pdmx/resolve/main/PDMX.tar.gz",
-    "page": "https://huggingface.co/datasets/openmusic/pdmx",
-    "license": "CC-BY-4.0",
-    "sha256": "19b2b4761c52b4c6059d7e3a3d25067196765c3b28c16e644c75ec8f0cb6a175",
-    "note": "Hugging Face のミラー。README の SHA256。Zenodo 最新は取得時に 403 だった、と調査文書にある。",
-}
+# Zenodo の公式の版 v9。表と MIDI の書庫は別のファイルで配られる。
+# sha256 は、公開されている MD5 と一致したファイルから 2027-01-01 に取った。
+PDMX_RECORD = "https://zenodo.org/records/15571083"
+PDMX_FILES = (
+    {
+        "id": "pdmx-table",
+        "name": "PDMX.csv",
+        "url": f"{PDMX_RECORD}/files/PDMX.csv?download=1",
+        "license": "CC-BY-4.0",
+        "sha256": "fc2187e7e09185f4b28be57b6478a96a1243a037f8fd13624f17de2d8bfd44bd",
+    },
+    {
+        "id": "pdmx-midi",
+        "name": "mid.tar.gz",
+        "url": f"{PDMX_RECORD}/files/mid.tar.gz?download=1",
+        "license": "CC-BY-4.0",
+        "sha256": "e444f9b466f02c9a054d31478c9886847f39c575a65ec45a0aaa1a5ee088c1d1",
+    },
+)
 
 LEM_META = [
     {

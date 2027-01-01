@@ -6,13 +6,15 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from pipeline.llm.dataset import eval_prompts, load_eval_items
 from pipeline.llm.filters import filter_rows
 from pipeline.manifest import sha256_file
 
-TEACHER_MODEL_PREFIXES = ("deepseek-ai/", "deepseek-")
+# 版名を限る。蒸留版などは、重みのライセンスが違うことがある。
+TEACHER_MODEL = re.compile(r"(deepseek-ai/)?deepseek-v4\.1-flash(-\d+)?", re.IGNORECASE)
 TEACHER_LICENSE = "MIT"
 TEACHER_ROUTES = ("modal-self-host", "deepseek-official-api")
 REQUEST_STYLES = {"casual", "vague", "detailed"}
@@ -29,13 +31,19 @@ def check_run_record(path: Path) -> dict:
         raise RuntimeError(f"教師の実行記録が無い: {record_path.name}")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     model = str(record.get("model") or "")
-    if not model.lower().startswith(TEACHER_MODEL_PREFIXES):
-        raise RuntimeError(f"教師のモデルが DeepSeek ではない: {record_path.name}")
+    if not TEACHER_MODEL.fullmatch(model):
+        raise RuntimeError(f"教師のモデルが DeepSeek V4.1 Flash ではない: {record_path.name}")
     if record.get("route") not in TEACHER_ROUTES:
         raise RuntimeError(f"教師の実行経路が分からない: {record_path.name}")
+    terms = record.get("terms") or {}
+    if record["route"] == "deepseek-official-api" and not (
+        re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(terms.get("checked_on") or ""))
+        and str(terms.get("url") or "").startswith("https://")
+    ):
+        raise RuntimeError(f"公式 API の規約を確かめた日と URL が無い: {record_path.name}")
     if record.get("sha256") != sha256_file(path):
         raise RuntimeError(f"実行記録と教師ファイルの内容が違う: {path.name}")
-    return {"file": path.name, "model": model, "route": record["route"], "sha256": record["sha256"]}
+    return {"file": path.name, "model": model, "route": record["route"], "sha256": record["sha256"], "terms": terms or None}
 
 
 def load_plans(path: Path) -> dict[str, dict]:

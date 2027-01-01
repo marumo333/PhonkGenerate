@@ -8,7 +8,6 @@ J-POP 候補でない。権利表示には既存曲の採譜も混ざるので�
 from __future__ import annotations
 
 import csv
-import io
 import posixpath
 import re
 import tarfile
@@ -72,6 +71,8 @@ def looks_jpop(row: dict) -> bool:
 
 def split_rows(lines) -> dict[str, list[dict]]:
     """PDMX.csv の行を commercial / noncommercial に分ける。mid は CSV から見た相対パス。"""
+    # 歌詞などの長い欄がある。
+    csv.field_size_limit(1024 * 1024 * 16)
     reader = csv.DictReader(lines)
     columns = set(reader.fieldnames or ())
     required = (
@@ -102,7 +103,6 @@ def split_rows(lines) -> dict[str, list[dict]]:
             license_id=license_id,
             license_conflict=conflict,
             jpop_candidate=looks_jpop(row),
-            verified_original=False,
         )
         out[split].append({"mid": mid, "split": split})
     return out
@@ -198,23 +198,14 @@ def rhythm_grid(data: bytes, *, bars: int = GRID_BARS) -> np.ndarray | None:
     return grid if count >= MIN_ONSETS else None
 
 
-def commercial_grids(archive: Path, *, limit: int = GRID_LIMIT) -> np.ndarray:
-    """書庫を展開せずに読み、商用の曲の格子を返す。形は [曲, bars * STEPS, BANDS]。
+def commercial_grids(table: Path, archive: Path, *, limit: int = GRID_LIMIT) -> np.ndarray:
+    """MIDI の書庫を展開せずに読み、商用の曲の格子を返す。形は [曲, bars * STEPS, BANDS]。
 
-    書庫には J-POP 候補の曲も入るので、ファイルは 1 つも書き出さない。
+    table は PDMX.csv、archive は mid.tar.gz。書庫には J-POP 候補の曲も入るので、
+    ファイルは 1 つも書き出さない。表の mid 列と書庫内の名前は、どちらも PDMX の直下からの相対パス。
     """
-    wanted = None
-    with tarfile.open(archive, "r|gz") as tar:
-        for member in tar:
-            if member.isfile() and posixpath.basename(member.name) == "PDMX.csv":
-                text = io.TextIOWrapper(io.BytesIO(tar.extractfile(member).read()), encoding="utf-8", newline="")
-                base = posixpath.dirname(posixpath.normpath(member.name))
-                wanted = {
-                    posixpath.normpath(posixpath.join(base, row["mid"])) for row in split_rows(text)[COMMERCIAL]
-                }
-                break
-    if wanted is None:
-        raise RuntimeError("PDMX.csv が無い。権利の区分ができないので、曲は取らない")
+    with table.open(encoding="utf-8", newline="") as handle:
+        wanted = {posixpath.normpath(row["mid"]) for row in split_rows(handle)[COMMERCIAL]}
     grids = []
     with tarfile.open(archive, "r|gz") as tar:
         for member in tar:
@@ -228,5 +219,5 @@ def commercial_grids(archive: Path, *, limit: int = GRID_LIMIT) -> np.ndarray:
             if len(grids) >= limit:
                 break
     if not grids:
-        raise RuntimeError("PDMX から商用の曲が 1 つも取れない。書庫の配置を確かめる")
+        raise RuntimeError("PDMX から商用の曲が 1 つも取れない。表と書庫の組を確かめる")
     return np.stack(grids)

@@ -140,8 +140,18 @@ class RunRecordTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "実行記録が無い"):
                 check_run_record(path)
             write_run_record(path, model="grok-4")
-            with self.assertRaisesRegex(RuntimeError, "DeepSeek ではない"):
+            with self.assertRaisesRegex(RuntimeError, "DeepSeek V4.1 Flash ではない"):
                 check_run_record(path)
+            write_run_record(path, model="deepseek-r1-distill")
+            with self.assertRaisesRegex(RuntimeError, "DeepSeek V4.1 Flash"):
+                check_run_record(path)
+            write_run_record(path, route="deepseek-official-api")
+            with self.assertRaisesRegex(RuntimeError, "規約を確かめた日"):
+                check_run_record(path)
+            write_run_record(
+                path, route="deepseek-official-api", terms={"checked_on": "2027-01-02", "url": "https://example.com/terms"}
+            )
+            check_run_record(path)
             write_run_record(path, route="cli-agent")
             with self.assertRaisesRegex(RuntimeError, "実行経路"):
                 check_run_record(path)
@@ -153,8 +163,10 @@ class RunRecordTest(unittest.TestCase):
             self.assertEqual(check_run_record(path)["file"], "batch-000.jsonl")
 
 
-def write_run_record(path: Path, *, model: str = "deepseek-ai/test", route: str = "modal-self-host") -> None:
-    record = {"model": model, "route": route, "sha256": sha256_file(path)}
+def write_run_record(
+    path: Path, *, model: str = "deepseek-ai/DeepSeek-V4.1-Flash", route: str = "modal-self-host", terms: dict | None = None
+) -> None:
+    record = {"model": model, "route": route, "sha256": sha256_file(path), **({"terms": terms} if terms else {})}
     run_record_path(path).write_text(json.dumps(record), encoding="utf-8")
 
 

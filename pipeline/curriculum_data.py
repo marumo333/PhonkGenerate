@@ -65,7 +65,7 @@ def prepare_stage2(root: Path, *, dry_run: bool, noncommercial_root: Path | None
         # 書庫には J-POP 候補も入るので、非商用の置き場に置き、展開せずに読む。
         nc_root = noncommercial_root_for(root, noncommercial_root)
         download_pdmx_archive(nc_root)
-        grids = commercial_grids(nc_root / "archives" / "PDMX.tar.gz")
+        grids = commercial_grids(nc_root / "archives" / "PDMX.csv", nc_root / "archives" / "mid.tar.gz")
         atomic_savez(pdmx_grids_path(root), grids=grids)
         songs = len(grids)
     return {"items": len(items), "pdmx_songs": songs}

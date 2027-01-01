@@ -12,12 +12,12 @@ theorem noncommercial_not_safe : commercialSafe Split.noncommercial = false := b
 
 theorem commercial_is_safe : commercialSafe Split.commercial = true := by decide
 
-/-- J-POP 候補で、オリジナル確認が無いものは非商用。 -/
-def splitJpop (jpopCandidate verifiedOriginal : Bool) : Split :=
-  if jpopCandidate && !verifiedOriginal then Split.noncommercial else Split.commercial
+/-- J-POP 候補は、例外なく非商用。ライセンス表示が食い違うものも非商用。 -/
+def splitCandidate (jpopCandidate licenseConflict : Bool) : Split :=
+  if jpopCandidate || licenseConflict then Split.noncommercial else Split.commercial
 
-theorem unverified_jpop_is_noncommercial :
-    splitJpop true false = Split.noncommercial := by decide
+theorem jpop_is_noncommercial (conflict : Bool) :
+    splitCandidate true conflict = Split.noncommercial := by cases conflict <;> decide
 
-theorem verified_jpop_can_be_commercial :
-    splitJpop true true = Split.commercial := by decide
+theorem conflict_is_noncommercial (jpop : Bool) :
+    splitCandidate jpop true = Split.noncommercial := by cases jpop <;> decide

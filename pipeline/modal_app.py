@@ -196,18 +196,29 @@ def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
     volumes={"/data": commercial},
 )
 def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
-    """ボコーダの塊のあと。歌唱の合格線は、まだ生成歌声が無いので見ない。"""
-    from pipeline.paths import cost_ledger_path, progress_path
+    """ボコーダの塊のあと。早期停止を見る。歌唱の合格線は、まだ生成歌声が無いので見ない。"""
+    from pipeline.paths import cost_ledger_path, progress_path, train_dir
     from pipeline.production import VOCODER_MAX_STEPS, load_ledger, load_progress
 
     commercial.reload()
     progress = load_progress(progress_path(Path("/data"), dry_run=dry_run))
     steps = int((progress.get("vocoder") or {}).get("steps_done", 0))
     spent = float(load_ledger(cost_ledger_path(Path("/data"))).get("spent_usd", 0.0))
-    decision = "stop" if steps >= VOCODER_MAX_STEPS else "continue"
+    plateaued = False
+    loss = None
+    if not dry_run:
+        from pipeline.vocoder_eval import held_out_mel_loss, record_and_decide
+
+        out_dir = train_dir(Path("/data"), dry_run=dry_run) / "vocoder"
+        loss = held_out_mel_loss(Path("/data"), out_dir / "vocoder.pt")
+        plateaued = record_and_decide(out_dir, steps=steps, loss=loss)
+        commercial.commit()
+    finished = plateaued or steps >= VOCODER_MAX_STEPS
     return {
-        "decision": decision,
-        "finished": steps >= VOCODER_MAX_STEPS,
+        "decision": "stop" if finished else "continue",
+        "finished": finished,
+        "early_stopped": plateaued,
+        "held_out_mel_loss": loss,
         "steps_done": steps,
         "spent_usd": spent,
         "pitch": "生成歌声が無いので未測定",

@@ -18,7 +18,7 @@ from pipeline.stage1 import smoke
 
 class RightsTest(unittest.TestCase):
     def test_jpop_candidate_stays_noncommercial(self):
-        split = assign_split(license_id="CC0-1.0", jpop_candidate=True, verified_original=False)
+        split = assign_split(license_id="CC0-1.0", jpop_candidate=True)
         self.assertEqual(split, NONCOMMERCIAL)
 
     def test_conflict_stays_noncommercial(self):

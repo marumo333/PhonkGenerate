@@ -26,7 +26,7 @@ from pipeline.sources import (
     FREESOUND_LOOP_CAP,
     FREESOUND_SOUNDS,
     LEM_META,
-    PDMX_ARCHIVE,
+    PDMX_FILES,
     STAGE1_QUERIES,
     TSUKUYOMI_ZIP,
 )
@@ -377,28 +377,28 @@ def download_lem_metadata(root: Path) -> dict:
 
 
 def download_pdmx_archive(root: Path) -> dict:
-    """PDMX のミラー書庫を取る。約 1.6GB。展開と振り分けは preprocess 側。
+    """PDMX の表と MIDI の書庫を取る。合わせて約 440MB。展開はしない。
 
     書庫には J-POP 候補も入るので、root には非商用の置き場を渡す。
     """
     manifest_path = root / "manifest.json"
     manifest = load_manifest(manifest_path)
-    dest = root / "archives" / "PDMX.tar.gz"
-    digest = fetch(PDMX_ARCHIVE["url"], dest, PDMX_ARCHIVE["sha256"])
-    upsert(
-        manifest,
-        {
-            "id": PDMX_ARCHIVE["id"],
-            "source_url": PDMX_ARCHIVE["url"],
-            "license": PDMX_ARCHIVE["license"],
-            "sha256": digest,
-            "path": str(dest.relative_to(root)),
-            "split": "archive",
-            "stage": 2,
-            "status": "downloaded",
-            "note": PDMX_ARCHIVE["note"],
-        },
-    )
+    for item in PDMX_FILES:
+        dest = root / "archives" / item["name"]
+        digest = fetch(item["url"], dest, item["sha256"])
+        upsert(
+            manifest,
+            {
+                "id": item["id"],
+                "source_url": item["url"],
+                "license": item["license"],
+                "sha256": digest,
+                "path": str(dest.relative_to(root)),
+                "split": "archive",
+                "stage": 2,
+                "status": "downloaded",
+            },
+        )
     save_manifest(manifest_path, manifest)
     return manifest
 

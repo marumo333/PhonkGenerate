@@ -12,7 +12,7 @@ import numpy as np
 
 from pipeline.loops import decode_mono, write_wav
 
-ALLOWED_SCORE_KINDS = {"self-made", "official-tsukuyomi-ust", "verified-original-pdmx"}
+ALLOWED_SCORE_KINDS = {"self-made", "official-tsukuyomi-ust"}
 TICKS_PER_QUARTER = 480
 RENDER_SR = 44100
 RENDER_PEAK = 0.95

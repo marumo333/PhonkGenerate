@@ -212,6 +212,8 @@ class PublicDomainComposerTest(unittest.TestCase):
             self.assertIsNotNone(death_year(name), name)
         for name in (
             "",
+            "Bach",
+            "Beethoven",
             "Traditional",
             "Strauss",
             "Joplin",
@@ -232,14 +234,14 @@ class PdmxRhythmTest(unittest.TestCase):
         return self.HEADER + "".join(
             f"./mid/{name}.mid,{title},{composer},{genre},{url},{conflict},{dedup}\n"
             for name, title, composer, genre, url, conflict, dedup in (
-                ("ok", "Minuet", "Bach", "classical", self.PD, "False", "True"),
+                ("ok", "Minuet", "J.S. Bach", "classical", self.PD, "False", "True"),
                 ("modern", "Theme", "Toby Fox", "classical", self.PD, "False", "True"),
                 ("unknown", "Air", "Traditional", "folk", self.PD, "False", "True"),
                 ("jpop", "夜の歌", "x", "pop", self.PD, "False", "True"),
                 ("anime", "Theme", "x", "anime", self.PD, "False", "True"),
                 ("conflict", "Waltz", "x", "folk", self.PD, "True", "True"),
                 ("by-nc", "Reel", "x", "folk", "https://creativecommons.org/licenses/by-nc/4.0/", "False", "True"),
-                ("copy", "Minuet", "Bach", "classical", self.PD, "False", "False"),
+                ("copy", "Minuet", "J.S. Bach", "classical", self.PD, "False", "False"),
             )
         )
 
@@ -254,7 +256,7 @@ class PdmxRhythmTest(unittest.TestCase):
         from pipeline.pdmx import split_rows
 
         table = "mid,composer_name,license_url,subset:no_license_conflict,subset:deduplicated\n" + "".join(
-            f"./mid/{name}.mid,Bach,{self.PD},{clean},True\n" for name, clean in (("ok", "True"), ("conflict", "False"))
+            f"./mid/{name}.mid,J.S. Bach,{self.PD},{clean},True\n" for name, clean in (("ok", "True"), ("conflict", "False"))
         )
         self.assertEqual([row["mid"] for row in split_rows(io.StringIO(table))["commercial"]], ["./mid/ok.mid"])
 
@@ -282,13 +284,14 @@ class PdmxRhythmTest(unittest.TestCase):
 
         names = ("ok", "modern", "unknown", "jpop", "anime", "conflict", "by-nc", "copy")
         with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "PDMX.tar.gz"
+            table = Path(tmp) / "PDMX.csv"
+            table.write_text(self.rows(), encoding="utf-8")
+            archive = Path(tmp) / "mid.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
-                _add(tar, "PDMX/PDMX.csv", self.rows().encode("utf-8"))
                 for name in names:
-                    _add(tar, f"PDMX/mid/{name}.mid", _midi([36, 60, 84] * 8))
-            grids = commercial_grids(archive)
-            self.assertEqual([path.name for path in Path(tmp).iterdir()], ["PDMX.tar.gz"])
+                    _add(tar, f"mid/{name}.mid", _midi([36, 60, 84] * 8))
+            grids = commercial_grids(table, archive)
+            self.assertEqual(sorted(path.name for path in Path(tmp).iterdir()), ["PDMX.csv", "mid.tar.gz"])
         self.assertEqual(grids.shape, (1, 128, 3))
         self.assertEqual(grids[0, 0].tolist(), [1.0, 0.0, 0.0])
         self.assertEqual(grids[0, 4].tolist(), [0.0, 1.0, 0.0])
@@ -302,6 +305,58 @@ class PdmxRhythmTest(unittest.TestCase):
         self.assertIsNone(rhythm_grid(_midi([60] * 4)))
         self.assertIsNone(rhythm_grid(_midi([60] * 20)[:40]))
         self.assertIsNone(rhythm_grid(b"not midi"))
+
+
+class VocoderEarlyStopTest(unittest.TestCase):
+    def history(self, *losses, steps=10_000):
+        return [{"steps": steps * (index + 1), "loss": loss} for index, loss in enumerate(losses)]
+
+    def test_stops_after_two_flat_chunks(self):
+        from pipeline.vocoder_eval import should_stop
+
+        self.assertTrue(should_stop(self.history(1.0, 0.8, 0.79, 0.795)))
+        self.assertFalse(should_stop(self.history(1.0, 0.8, 0.79, 0.75)))
+        self.assertFalse(should_stop(self.history(1.0, 0.99, 0.995, steps=5_000)))
+        self.assertFalse(should_stop(self.history(1.0, 1.0)))
+
+    def test_same_step_is_not_counted_twice(self):
+        from pipeline.vocoder_eval import record_and_decide
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for _ in range(3):
+                record_and_decide(Path(tmp), steps=40_000, loss=1.0)
+            rows = json.loads((Path(tmp) / "eval.json").read_text(encoding="utf-8"))
+        self.assertEqual(rows, [{"steps": 40_000, "loss": 1.0}])
+
+    def test_loss_is_measured_from_the_saved_generator(self):
+        import torch
+
+        from pipeline.loops import write_wav
+        from pipeline.vocoder import BigVGANBase44k
+        from pipeline.vocoder_eval import held_out_mel_loss
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkpoint = root / "vocoder.pt"
+            self.assertIsNone(held_out_mel_loss(root, checkpoint))
+            renders = root / "commercial" / "eval-renders"
+            renders.mkdir(parents=True)
+            write_wav(renders / "a.wav", 0.1 * np.sin(np.arange(22_050) * 0.06), 44_100)
+            torch.save({"generator": BigVGANBase44k().state_dict()}, checkpoint)
+            loss = held_out_mel_loss(root, checkpoint)
+        self.assertGreater(loss, 0.0)
+
+
+class ModelCardTest(unittest.TestCase):
+    def test_card_carries_the_credit_blocks_of_the_rights_document(self):
+        docs = Path(__file__).resolve().parents[2] / "docs"
+        rights = (docs / "rights.md").read_text(encoding="utf-8")
+        card = (docs / "model-card.md").read_text(encoding="utf-8")
+        blocks = rights.split("```\n")[1::2]
+        self.assertEqual(len(blocks), 3)
+        for block in blocks:
+            self.assertIn(block, card)
+        self.assertTrue(card.split("---\n", 2)[2].lstrip().startswith("```\n" + blocks[0]))
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:

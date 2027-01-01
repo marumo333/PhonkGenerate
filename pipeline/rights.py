@@ -21,7 +21,6 @@ def assign_split(
     license_id: str,
     license_conflict: bool = False,
     jpop_candidate: bool = False,
-    verified_original: bool = False,
     commercial_ok: bool = True,
 ) -> str:
     """1 件の行き先。迷ったら非商用へ倒す。"""
@@ -29,7 +28,7 @@ def assign_split(
         return NONCOMMERCIAL
     if license_conflict:
         return NONCOMMERCIAL
-    if jpop_candidate and not verified_original:
+    if jpop_candidate:
         return NONCOMMERCIAL
     if license_id not in COMMERCIAL_LICENSES:
         return NONCOMMERCIAL
