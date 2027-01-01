@@ -10,6 +10,7 @@
 | [docs/project-goals.md](docs/project-goals.md) | プロジェクト全体と各部の成功の測り方 |
 | [docs/empirical-research.md](docs/empirical-research.md) | 案を測って残す研究ログ |
 | [docs/architecture.md](docs/architecture.md) | 決まっている構成と未決定事項 |
+| [docs/research/datasets.md](docs/research/datasets.md) | 日本語歌声と Phonk 学習データの調査 |
 
 エージェント向けに、同じ 3 点を [.cursor/skills/](.cursor/skills/) からも辿れます。
 

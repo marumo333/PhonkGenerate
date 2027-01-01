@@ -5,7 +5,7 @@ description: PhonkGenerate で新しい案、データセット、モデル、�
 
 # 実証研究
 
-新しい案の前に [docs/empirical-research.md](../../../docs/empirical-research.md) を読む。原則は [docs/design-principles.md](../../../docs/design-principles.md)、目標は [docs/project-goals.md](../../../docs/project-goals.md)。
+新しい案の前に [docs/empirical-research.md](../../../docs/empirical-research.md) を読む。原則は [docs/design-principles.md](../../../docs/design-principles.md)、目標は [docs/project-goals.md](../../../docs/project-goals.md)。データセットの調査結果は [docs/research/datasets.md](../../../docs/research/datasets.md)。
 
 ## やること
 

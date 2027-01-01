@@ -1,6 +1,6 @@
 ---
 name: design-principles
-description: PhonkGenerate の設計、データ、モデル、学習、推論を決めるときに使う。日本語の歌声、Phonk 要素、Mac 16GB 推論、音高と読み、データの利用条件が関わる変更でも使う。
+description: PhonkGenerate の設計、データ、モデル、学習、推論を決めるときに使う。日本語の歌声、Phonk 要素、Mac 16GB 推論、音高と読み、データセットごとのライセンス、非商用実験モデルと公開候補の分離が関わる変更でも使う。
 ---
 
 # 設計原則
