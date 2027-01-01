@@ -15,7 +15,14 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _teacher_record(plan_id: str, plan: dict, *, request: str, lyrics_line: str = "よるのみちをあるいてく") -> dict:
-    lyrics = {section["name"]: [lyrics_line, "きみのこえがきこえる"] for section in plan["sections"]}
+    hook = "よるをかけぬけろ"
+    verse = lyrics_line if lyrics_line != "よるのみちをあるいてく" else "かげがまちをぬけていくよ"
+    lyrics = {
+        section["name"]: ([hook, verse, hook] if section["name"] in {"chorus", "hook", "drop"} else [verse, hook])
+        for section in plan["sections"]
+    }
+    if not plan.get("vocal", True):
+        lyrics = {section["name"]: [] for section in plan["sections"]}
     return {
         "plan_id": plan_id,
         "requests": [
@@ -40,9 +47,18 @@ class TeacherDryPrepareTest(unittest.TestCase):
             teacher_dir.mkdir()
             held = next(iter(eval_prompts()))
             records = []
+            short_line_used = False
             for index, row in enumerate(plan_rows):
-                request = held if index == 0 else f"よるに合う曲がほしい {row['plan_id']}"
-                lyrics_line = "あ" if index == 1 else "よるのみちをあるいてく"
+                if not row["plan"].get("vocal", True):
+                    request = f"インストでボーカルなし {row['plan_id']}"
+                elif index == 0:
+                    request = held
+                else:
+                    request = f"よるに合う曲がほしい {row['plan_id']}"
+                lyrics_line = "よるのみちをあるいてく"
+                if row["plan"].get("vocal", True) and not short_line_used and index != 0:
+                    lyrics_line = "あ"
+                    short_line_used = True
                 records.append(_teacher_record(row["plan_id"], row["plan"], request=request, lyrics_line=lyrics_line))
             records.append(
                 {

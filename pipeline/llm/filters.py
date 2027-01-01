@@ -24,6 +24,32 @@ FEWSHOT_MARKERS = (
 MORA_MIN = 4
 MORA_MAX = 24
 SMALL = set("ゃゅょぁぃぅぇぉャュョァィゥェォ")
+HOOK_SECTIONS = {"chorus", "hook", "drop"}
+DARK_MARKERS = ("よる", "くら", "かげ", "はしる", "かけぬけ", "はや", "きんちょう", "こわ", "さむ", "ひとり", "スピード")
+CALM_DAILY = ("あさ", "ごはん", "さんぽ", "へや", "まど", "おちゃ", "かいもの")
+AGGRESSIVE = ("さけぶ", "さけべ", "ぶちこわ", "いかり", "こうげき", "たたき", "こわせ")
+MOOD_WORDS = (
+    "よる",
+    "ひかり",
+    "こころ",
+    "かなしい",
+    "うれしい",
+    "くらい",
+    "あかるい",
+    "しずか",
+    "はげしい",
+    "こい",
+    "なみだ",
+    "ゆめ",
+    "かぜ",
+    "あめ",
+    "ほし",
+    "きもち",
+    "わすれ",
+    "切ない",
+    "暗い",
+    "明るい",
+)
 
 
 def _norm(text: str) -> str:
@@ -63,6 +89,22 @@ def _hash_grams(text: str) -> set[str]:
     return {hashlib.sha256(gram.encode("utf-8")).hexdigest() for gram in _ngrams(text)}
 
 
+def _has_hook(lines: list[str]) -> bool:
+    counts = {}
+    for line in lines:
+        counts[line] = counts.get(line, 0) + 1
+    if any(count >= 2 for count in counts.values()):
+        return True
+    folded = [_norm(line) for line in lines]
+    for index, line in enumerate(folded):
+        for size in range(4, min(8, len(line)) + 1):
+            for start in range(0, len(line) - size + 1):
+                phrase = line[start : start + size]
+                if any(phrase in other for other in folded[index + 1 :]):
+                    return True
+    return False
+
+
 def check_pair(request: str, plan: dict, *, seen_requests: list[str] | None = None) -> list[str]:
     reasons = []
     try:
@@ -82,18 +124,41 @@ def check_pair(request: str, plan: dict, *, seen_requests: list[str] | None = No
         reasons.append("mode-mismatch")
     if "メジャー" in request and plan["mode"] != "major":
         reasons.append("mode-mismatch")
-    if any(word in request for word in ("ボーカルなし", "インスト")) and plan["vocal"]:
+    wants_instrumental = any(word in request for word in ("ボーカルなし", "インスト", "歌声なし"))
+    if wants_instrumental and plan["vocal"]:
+        reasons.append("vocal-mismatch")
+    if not plan["vocal"] and not wants_instrumental:
         reasons.append("vocal-mismatch")
     lyrics = plan["lyrics"]
-    if not _japanese_only(lyrics):
-        reasons.append("lyrics-not-japanese")
-    for line in lyrics.splitlines() or [lyrics]:
-        if not line.strip():
-            continue
-        mora = mora_count(line)
-        if mora < MORA_MIN or mora > MORA_MAX:
-            reasons.append(f"mora-out-of-range:{mora}")
-            break
+    if not plan["vocal"]:
+        if str(lyrics).strip():
+            reasons.append("instrumental-lyrics")
+    else:
+        if not _japanese_only(lyrics):
+            reasons.append("lyrics-not-japanese")
+        lines = [line.strip() for line in lyrics.splitlines() if line.strip()]
+        moras = []
+        for line in lines or [lyrics]:
+            mora = mora_count(line)
+            moras.append(mora)
+            if mora < MORA_MIN or mora > MORA_MAX:
+                reasons.append(f"mora-out-of-range:{mora}")
+                break
+        if len(moras) >= 2 and max(moras) - min(moras) < 2:
+            reasons.append("mora-spread")
+        style = plan.get("style") or []
+        folded = _norm(lyrics)
+        if any(token in style for token in ("dark-phonk", "drift-phonk")):
+            calm_only = any(marker in folded for marker in CALM_DAILY) and not any(marker in folded for marker in DARK_MARKERS)
+            if calm_only or not any(marker in folded for marker in DARK_MARKERS):
+                reasons.append("style-lyric")
+        if "lofi" in style and any(marker in folded for marker in AGGRESSIVE):
+            reasons.append("style-lyric")
+        hook_sections = [section["name"] for section in plan.get("sections") or [] if section.get("name") in HOOK_SECTIONS]
+        if hook_sections and not _has_hook(lines):
+            reasons.append("missing-hook")
+        if not any(word in request or word in lyrics for word in MOOD_WORDS):
+            reasons.append("mood-missing")
     if any(marker == request.strip() for marker in FEWSHOT_MARKERS):
         reasons.append("fewshot-copy")
     if any(word in request or word in lyrics for word in NG_WORDS):

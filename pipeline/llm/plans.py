@@ -38,16 +38,16 @@ MINOR_CHORDS = {
     "A#": ["A#m", "F#", "C#", "G#"],
 }
 
-LYRIC_LINES = [
-    "なつのひかりがまぶしい",
-    "よるのかぜがほおをなでる",
-    "きみのこえがまだきこえる",
-    "あしたへつづくみちをゆく",
-    "あめのにおいがまちをつつむ",
-    "ほしぞらのしたでめをとじる",
-    "はしれこのままよるをぬけて",
-    "わすれないでとくちずさむ",
-]
+HOOK_LINES = {
+    "dark": "よるをかけぬけろ",
+    "lofi": "しずかなよるのまど",
+    "bright": "ひかりのなかをゆこう",
+}
+VERSE_LINES = {
+    "dark": ["かげがまちをぬけていく", "ひとりでいきをひそめるよる", "スピードだけがのこる"],
+    "lofi": ["あめのおとがへやにしみる", "まどをすこしだけあける", "ゆっくりいきをそろえる"],
+    "bright": ["なつのひかりがまぶしい", "あしたへつづくみちをゆく", "きみのこえがまだきこえる"],
+}
 
 
 def normalize_key_token(text: str) -> str | None:
@@ -90,6 +90,47 @@ def _style(prompt: str) -> list[str]:
     return ["montagem", "bright-jpop"]
 
 
+def _tone(style: list[str]) -> str:
+    if any(token in style for token in ("dark-phonk", "drift-phonk")):
+        return "dark"
+    if "lofi" in style:
+        return "lofi"
+    return "bright"
+
+
+def _sections(style: list[str], rng: random.Random) -> list[dict]:
+    if any(token in style for token in ("dark-phonk", "drift-phonk")) and "montagem" not in style:
+        names = ["intro", "hook", "verse", "hook", "outro"]
+    elif "bright-jpop" in style and "montagem" not in style and "brazilian-funk" not in style:
+        names = ["intro", "verse", "pre-chorus", "chorus", "bridge", "chorus", "outro"]
+    elif any(token in style for token in ("montagem", "brazilian-funk")):
+        names = ["intro", "drop", "verse", "drop", "outro"]
+    else:
+        names = ["intro", "verse", "chorus", "outro"]
+    bars = []
+    for name in names:
+        if name in {"intro", "outro", "bridge", "pre-chorus"}:
+            bars.append(rng.choice([2, 4, 4, 8]))
+        elif name in {"drop", "hook", "chorus"}:
+            bars.append(rng.choice([4, 8, 8, 16]))
+        else:
+            bars.append(rng.choice([4, 8, 8, 12]))
+    return [{"name": name, "bars": bar} for name, bar in zip(names, bars)]
+
+
+def _length_sec(sections: list[dict], bpm: int) -> int:
+    beats = sum(section["bars"] for section in sections) * 4
+    seconds = int(round(beats * 60 / max(bpm, 1)))
+    return max(30, min(180, seconds))
+
+
+def _placeholder_lyrics(style: list[str], rng: random.Random) -> str:
+    tone = _tone(style)
+    hook = HOOK_LINES[tone]
+    verse = rng.sample(VERSE_LINES[tone], 2)
+    return "\n".join([verse[0], hook, verse[1], hook])
+
+
 def _mood_words(prompt: str) -> list[str]:
     found = []
     for word in ("切ない", "明るい", "暗い", "激しい", "静か", "楽しい"):
@@ -110,7 +151,6 @@ def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
     key = normalize_key_token(prompt) or rng.choice(KEYS)
     bpm = _bpm_from_prompt(prompt, rng)
     vocal = not any(word in prompt for word in ("インスト", "ボーカルなし", "歌声なし"))
-    male = "男性" in prompt
     chords = (MINOR_CHORDS if mode == "minor" else MAJOR_CHORDS)[key]
     instruments = ["drums", "bass"]
     if "piano" in prompt.lower() or "ピアノ" in prompt:
@@ -130,13 +170,15 @@ def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
     for name in instruments:
         if name not in uniq:
             uniq.append(name)
-    sections = [
-        {"name": "intro", "bars": 4},
-        {"name": "verse", "bars": 8},
-        {"name": "chorus", "bars": 8},
-        {"name": "outro", "bars": 4},
-    ]
-    text = lyrics or "\n".join(rng.sample(LYRIC_LINES, 4))
+    sections = _sections(style, rng)
+    if not vocal:
+        text = ""
+    elif lyrics is not None:
+        text = lyrics
+    else:
+        text = _placeholder_lyrics(style, rng)
+    # 男性ボーカルの依頼でも、出せる声はつくよみちゃんだけなので近い女性の声質へ寄せる。
+    vocal_style = "female-dark" if dark else "female-bright"
     plan = {
         "bpm": bpm,
         "key": key,
@@ -147,14 +189,18 @@ def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
         "lyrics": text,
         "lyrics_language": "ja",
         "vocal": vocal,
-        "vocal_style": "male" if male else ("female-dark" if dark else "female-bright"),
-        "length_sec": 90,
+        "vocal_style": vocal_style,
+        "length_sec": _length_sec(sections, bpm),
         "instruments": uniq,
         "mood": _mood_words(prompt),
     }
     # mood はスキーマ外。検査の前に外し、呼び出し側が必要なら別に持つ。
     mood = plan.pop("mood")
     validate_plan(plan)
+    if plan["vocal"] and not str(plan["lyrics"]).strip():
+        raise ValueError("歌声ありの曲プランは歌詞が要る")
+    if not plan["vocal"] and str(plan["lyrics"]).strip():
+        raise ValueError("インストの曲プランに歌詞は置かない")
     plan_with_mood = dict(plan)
     plan_with_mood["_mood"] = mood
     return plan
@@ -170,6 +216,7 @@ def export_plans(count: int, path: Path, *, seed: int = 0) -> int:
         for index, row in enumerate(rows):
             plan = dict(row["plan"])
             plan.pop("_mood", None)
+            plan.pop("lyrics", None)
             handle.write(json.dumps({"plan_id": f"p{seed}-{index:05d}", "plan": plan}, ensure_ascii=False) + "\n")
     return count
 
@@ -186,8 +233,12 @@ def make_plans(count: int, *, seed: int = 0, prompts: list[str] | None = None) -
                 "ローファイで落ち着いた曲",
                 "ブラジルファンクで明るく",
                 "モンタージュで踊れる曲",
+                "卒業式のあとに聴く明るいJ-POP",
             ]
         )
+        # 書き出しの約 15% はインスト。依頼文にもボーカルなしと書く。
+        if prompts is None and rng.random() < 0.15:
+            prompt = f"{prompt}。インストでボーカルなし"
         plan = make_plan(prompt, seed=seed + index)
         plan.pop("_mood", None)
         rows.append({"prompt": prompt, "plan": plan})

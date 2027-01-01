@@ -18,6 +18,15 @@ import modal
 
 from pipeline.billing import SCALEDOWN_WINDOW_SEC
 
+
+def _teacher_jsonl_name(name: str) -> str:
+    """教師ファイルは、ディレクトリを含まない JSONL 名だけを受ける。"""
+    base = Path(name).name
+    if base != name or not base.endswith(".jsonl"):
+        raise RuntimeError("教師ファイル名が不正")
+    return base
+
+
 app = modal.App("phonkgenerate-train")
 image = (
     modal.Image.debian_slim(python_version="3.13")
@@ -938,7 +947,7 @@ def llm_dry(plans_text: str = "", teacher_files: dict | None = None) -> dict:
         teacher_dir.mkdir(parents=True, exist_ok=True)
         plans_path.write_text(plans_text, encoding="utf-8")
         for name, text in teacher_files.items():
-            (teacher_dir / name).write_text(text, encoding="utf-8")
+            (teacher_dir / _teacher_jsonl_name(name)).write_text(text, encoding="utf-8")
         ingest = prepare_teacher_dry(root, plans_path=plans_path, teacher_dir=teacher_dir)
         print(ingest["printed"], flush=True)
         manifest = ingest["manifest"]
@@ -1020,7 +1029,7 @@ def llm_ingest_remote(plans_text: str, teacher_files: dict) -> dict:
     teacher_dir.mkdir(parents=True, exist_ok=True)
     plans_path.write_text(plans_text, encoding="utf-8")
     for name, text in teacher_files.items():
-        (teacher_dir / name).write_text(text, encoding="utf-8")
+        (teacher_dir / _teacher_jsonl_name(name)).write_text(text, encoding="utf-8")
     manifest = ingest_teacher(root, plans_path=plans_path, teacher_dir=teacher_dir)
     commercial.commit()
     return manifest

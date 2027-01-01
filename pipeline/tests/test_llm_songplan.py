@@ -97,12 +97,19 @@ class IngestTest(unittest.TestCase):
             records = []
             for row in plan_rows:
                 plan = row["plan"]
-                lyrics = {section["name"]: ["よるのみちをあるいてく", "きみのこえがきこえる"] for section in plan["sections"]}
+                hook = "よるをかけぬけろ" if any(token in plan["style"] for token in ("dark-phonk", "drift-phonk")) else "ひかりのなかをゆこう"
+                verse = "かげがまちをぬけていくよ" if hook.startswith("よる") else "なつのひかりがまぶしい"
+                lyrics = {
+                    section["name"]: ([hook, verse, hook] if section["name"] in {"chorus", "hook", "drop"} else [verse, hook])
+                    for section in plan["sections"]
+                }
+                if not plan["vocal"]:
+                    lyrics = {section["name"]: [] for section in plan["sections"]}
                 records.append(
                     {
                         "plan_id": row["plan_id"],
                         "requests": [
-                            {"style": "casual", "text": f"よるに合う曲がほしい {row['plan_id']}"},
+                            {"style": "casual", "text": (f"インストでボーカルなし {row['plan_id']}" if not plan["vocal"] else f"よるに合う曲がほしい {row['plan_id']}")},
                             {"style": "detailed", "text": f"BPMは{plan['bpm']}でキーは{plan['key']}の曲"},
                         ],
                         "lyrics": lyrics,

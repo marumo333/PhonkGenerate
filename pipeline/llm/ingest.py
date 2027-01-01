@@ -57,11 +57,14 @@ def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[
             continue
         plan = dict(plans[plan_id])
         lyrics = record.get("lyrics") or {}
-        missing = [section["name"] for section in plan["sections"] if section["name"] not in lyrics]
-        if missing:
-            rejected.append({"plan_id": plan_id, "reasons": ["lyrics-section-missing"]})
-            continue
-        plan["lyrics"] = lyrics_text(plan, lyrics)
+        if plan.get("vocal"):
+            missing = [section["name"] for section in plan["sections"] if section["name"] not in lyrics]
+            if missing:
+                rejected.append({"plan_id": plan_id, "reasons": ["lyrics-section-missing"]})
+                continue
+            plan["lyrics"] = lyrics_text(plan, lyrics)
+        else:
+            plan["lyrics"] = ""
         for item in requests:
             pairs.append({"plan_id": plan_id, "request": item["text"], "plan": plan, "style": item["style"]})
     return pairs, rejected

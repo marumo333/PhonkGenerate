@@ -23,6 +23,8 @@ def intent_pass(plan: dict, expect: dict) -> bool:
         return False
     if "vocal" in expect and plan.get("vocal") != expect["vocal"]:
         return False
+    if "vocal_style" in expect and plan.get("vocal_style") != expect["vocal_style"]:
+        return False
     if "style_any" in expect and not any(style in plan.get("style", []) for style in expect["style_any"]):
         return False
     return True

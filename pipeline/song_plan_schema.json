@@ -49,7 +49,7 @@
       "minItems": 1,
       "items": {"type": "string", "minLength": 1, "pattern": "^[A-G]#?(m|maj7|m7|7)?$"}
     },
-    "lyrics": {"type": "string", "minLength": 1},
+    "lyrics": {"type": "string", "minLength": 0},
     "lyrics_language": {"type": "string", "enum": ["ja"]},
     "vocal": {"type": "boolean"},
     "vocal_style": {"type": "string", "minLength": 1},

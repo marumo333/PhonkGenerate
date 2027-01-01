@@ -26,6 +26,10 @@ def validate_plan(plan: object, schema: dict | None = None) -> dict:
     if not isinstance(plan, dict):
         raise ValueError("曲プランはオブジェクト")
     _validate(plan, schema or load_schema(), "$")
+    if plan["vocal"] and not str(plan["lyrics"]).strip():
+        raise ValueError("歌声ありの曲プランは歌詞が要る")
+    if not plan["vocal"] and str(plan["lyrics"]).strip():
+        raise ValueError("インストの曲プランに歌詞は置かない")
     return plan
 
 
