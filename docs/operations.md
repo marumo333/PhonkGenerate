@@ -26,7 +26,10 @@
 - 形式検査は [formal-verification.md](formal-verification.md)。`lake` があるとき `scripts/check.sh` が走らせる。
 - 実行環境は Python 3.13。CI、Modal、手元で同じにする。
 - 依存の版は `requirements.txt` に `==` で固定する。直接の依存も、librosa が引く numba、scikit-learn、soundfile、soxr なども対象。pytest-bdd 9.0.1 と gherkin-official、その依存も対象。
-- CI は `torch==2.16.0` の CPU 版を入れたあと、`pip install -r requirements.txt` を実行する。
+- CI は `requirements.lock` を `--require-hashes --no-deps` で入れたあと、`torch==2.16.0` の CPU 版を入れて `pip check` を走らせる。`requirements.txt` を変えたら、次で `requirements.lock` を作り直す。
+  `uv pip compile requirements.txt --generate-hashes --no-deps --python-version 3.13 --universal -o requirements.lock`
+- CI は `scripts/pip_audit.sh`（pip-audit）と CodeQL（Python）も走らせる。
+- pip-audit で受け入れている指摘は、`transformers` 4.57.6 の 7 件だけである。修正版は 5 系で、曲プラン LLM のトークナイザと読み込みを Modal で確かめ直す必要がある。ここで読むモデルは名指しの公開元のものに限り、`Trainer`、`trust_remote_code`、`custom_generate`、`transformers serve` は使わない。5 系への移行は、曲プラン LLM の予行演習とまとめて行う。
 - Modal の像も同じ `requirements.txt` を入れる。torch は 2.16.0。
 - 手元では次で入れる。
 

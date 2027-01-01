@@ -2,6 +2,7 @@
 """requirements.txt の固定版と、いま入っている版が同じこと。"""
 from __future__ import annotations
 
+import re
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -9,8 +10,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def locked_versions(text: str) -> dict[str, str]:
+    """requirements.lock の名前と版。"""
+    found = {}
+    for raw in text.splitlines():
+        match = re.match(r"([A-Za-z0-9._-]+)==([^ \\;]+)", raw)
+        if match:
+            found[_canonical(match.group(1))] = match.group(2)
+    return found
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def main() -> None:
     bad: list[str] = []
+    locked = locked_versions((ROOT / "requirements.lock").read_text(encoding="utf-8"))
+    wanted = {}
+    for raw in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            name, version = line.split("==", 1)
+            wanted[_canonical(name)] = version
+    if wanted != locked:
+        differ = sorted(name for name in wanted.keys() | locked.keys() if wanted.get(name) != locked.get(name))
+        bad.append("requirements.lock が requirements.txt と違う: " + ", ".join(differ))
     for raw in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
