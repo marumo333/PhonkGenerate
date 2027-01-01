@@ -9,6 +9,7 @@ import torch
 from torch import nn
 
 from pipeline.cost import CAP_USD, allow_step, cost_usd
+from pipeline.fsio import atomic_torch_save
 from pipeline.loops import BANDS, STEPS, decode_mono, make_fixture_loops, onset_grid
 from pipeline.rights import COMMERCIAL, assert_commercial_clean
 
@@ -26,9 +27,17 @@ class LoopPatternModel(nn.Module):
         return self.out(hidden)
 
 
-def grids_from_audio(paths: list[Path]) -> np.ndarray:
-    grids = [onset_grid(decode_mono(path)) for path in paths]
+def grids_from_audio(paths: list[Path], bpms: list[float | None] | None = None) -> np.ndarray:
+    bpms = bpms or [None] * len(paths)
+    grids = [onset_grid(decode_mono(path), bpm=bpm) for path, bpm in zip(paths, bpms)]
     return np.stack(grids)
+
+
+def checkpoint_step(path: Path) -> int:
+    """重みに記録した学習済みステップ。重みが無ければ 0。中断後はこの値から続ける。"""
+    if not path.exists():
+        return 0
+    return int(torch.load(path, map_location="cpu", weights_only=True)["step"])
 
 
 def train_stage1(
@@ -75,7 +84,7 @@ def train_stage1(
         losses.append(float(loss.detach()))
     out_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = out_dir / "stage1.pt"
-    torch.save(
+    atomic_torch_save(
         {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": start + len(losses)},
         checkpoint,
     )

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import subprocess
@@ -14,6 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from pipeline.fsio import atomic_path, atomic_write_bytes
 
 API = "https://freesound.org/apiv2"
 COMMERCIAL_GEN_AI = {"no-additional-preferences", "open-source-models"}
@@ -52,6 +55,24 @@ def decide_gen_ai(preference: str | None) -> tuple[str, str | None]:
     return "unverified", f"知らない生成 AI の設定: {preference}"
 
 
+def allowed_preview_url(url: str) -> bool:
+    """プレビューは https の freesound.org とそのサブドメインだけから取る。"""
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    return parsed.scheme == "https" and (host == "freesound.org" or host.endswith(".freesound.org"))
+
+
+class _PreviewRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed_preview_url(newurl):
+            raise RuntimeError("Freesound のプレビューが、許可していない先へ転送された")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_preview(request, timeout):
+    return urllib.request.build_opener(_PreviewRedirects).open(request, timeout=timeout)
+
+
 class FreesoundClient:
     """Token 認証。1 分 60 回の制限に合わせ、失敗はやり直す。"""
 
@@ -84,13 +105,23 @@ class FreesoundClient:
                 now = self.clock()
         self._last = now
 
-    def get_bytes(self, url: str, *, timeout: int = 60) -> bytes:
+    def get_preview(self, url: str, *, timeout: int = 120) -> bytes:
+        """プレビューの取得。鍵は送らない。"""
+        if not allowed_preview_url(url):
+            raise RuntimeError("Freesound のプレビューの URL が、許可していない先を指している")
+        return self.get_bytes(url, timeout=timeout, authorize=False)
+
+    def get_bytes(self, url: str, *, timeout: int = 60, authorize: bool = True) -> bytes:
         last_code = None
         for attempt in range(self.retries):
             self._wait()
-            request = urllib.request.Request(url, headers=self._headers())
+            request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
+            if authorize:
+                # 転送先には鍵を引き継がない。
+                request.add_unredirected_header("Authorization", self._headers()["Authorization"])
+            opener = urllib.request.urlopen if authorize else _open_preview
             try:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
+                with opener(request, timeout=timeout) as response:
                     return response.read()
             except urllib.error.HTTPError as error:
                 last_code = error.code
@@ -98,7 +129,7 @@ class FreesoundClient:
                     self.sleeper(min(8.0, 2.0**attempt))
                     continue
                 raise RuntimeError(f"Freesound API: HTTP {error.code}") from None
-            except urllib.error.URLError:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError):
                 if attempt + 1 < self.retries:
                     self.sleeper(min(8.0, 2.0**attempt))
                     continue
@@ -183,27 +214,29 @@ def preview_url(sound: dict) -> str:
 
 
 def download_preview(url: str, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(_CLIENT.get_bytes(url, timeout=120))
+    atomic_write_bytes(dest, _CLIENT.get_preview(url))
 
 
 def preview_to_wav(src: Path, dest: Path, sample_rate: int = 44100) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.check_call(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            str(src),
-            "-ac",
-            "1",
-            "-ar",
-            str(sample_rate),
-            str(dest),
-        ]
-    )
+    with atomic_path(dest) as part:
+        subprocess.check_call(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                # プレビューは MP3 だけ。中身から別の形式と解釈させない。
+                "-f",
+                "mp3",
+                "-i",
+                str(src),
+                "-ac",
+                "1",
+                "-ar",
+                str(sample_rate),
+                str(part),
+            ]
+        )
 
 
 def download_original(sound_id: int, enabled: bool = False) -> None:

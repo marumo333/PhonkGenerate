@@ -1,40 +1,38 @@
-"""全コンテナの請求。呼び出し側の壁時計に、起動と縮小待ちを含める。
+"""全コンテナの請求と、支払いの前の判定。
 
-関数の中の時計は、画像取得と Python 開始前の起動を見ない。
-外側は遠隔呼び出しの待ち時間を測り、scaledown_window を足す。
-上限は台帳と Modal の請求報告の大きい方を使い、投影は 80 ドルで止める。
+費用の台帳は外側の CPU だけが書く。遠隔呼び出しの前に、制限時間いっぱいの費用を
+予約として書き、終わったら実際の待ち時間に直す。途中で落ちても予約が残るので、
+支出は少なく出ない。待ち時間は、起動と画像の取得を含む。
+
+始める条件は 2 つ。見込みを足して停止線に届かないことと、制限時間いっぱい走っても
+上限を超えないこと。支出は、台帳と Modal の請求の大きい方で見る。
 """
 from __future__ import annotations
 
 import json
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from pipeline.cost import (
-    RATE_USD_PER_HOUR,
-    STOP_USD,
-    billed_usd,
-    container_rate_usd_per_hour,
-)
+from pipeline.cost import CAP_USD, STOP_USD, billed_usd, container_rate_usd_per_hour
+from pipeline.fsio import atomic_write_json
 from pipeline.production import load_ledger, save_ledger
 
 # Modal の scaledown_window の下限。
 SCALEDOWN_WINDOW_SEC = 2
 APP_NAME = "phonkgenerate-train"
-GPU_RATE = container_rate_usd_per_hour(gpu=True, cpu_cores=2.0, memory_mib=16384)
+# この日より前にこのアプリの支出は無い。請求の照会はここから今までを足す。
+BUDGET_START = datetime(2027, 1, 1, tzinfo=timezone.utc)
+AUDIO_LEDGER = "ledger.json"
+LLM_LEDGER = "llm-ledger.json"
 CPU_RATE_2_16 = container_rate_usd_per_hour(gpu=False, cpu_cores=2.0, memory_mib=16384)
 CPU_RATE_2_8 = container_rate_usd_per_hour(gpu=False, cpu_cores=2.0, memory_mib=8192)
 CPU_RATE_1_4 = container_rate_usd_per_hour(gpu=False, cpu_cores=1.0, memory_mib=4096)
 
 
-def modal_call_id() -> str | None:
-    try:
-        import modal
-
-        return modal.current_function_call_id()
-    except Exception:
-        return None
+class BudgetExceeded(RuntimeError):
+    """停止線か上限に達するので、次の呼び出しを始めない。"""
 
 
 def conservative_spent(*, ledger_usd: float, modal_usd: float | None) -> float:
@@ -48,94 +46,27 @@ def projected_allows_chunk(*, spent_usd: float, projected_chunk_usd: float, stop
     return float(spent_usd) + float(projected_chunk_usd) < float(stop_usd)
 
 
-def projected_next_chunk_usd(*, dry_run: bool) -> float:
-    """次の GPU の塊と、続く CPU 評価の予約。起動と縮小を含む。"""
-    if dry_run:
-        gpu_sec = 180.0
-        cpu_sec = 300.0
-    else:
-        gpu_sec = 45.0 * 60.0 + 180.0
-        cpu_sec = 900.0
-    return billed_usd(gpu_sec + SCALEDOWN_WINDOW_SEC, RATE_USD_PER_HOUR) + billed_usd(
-        cpu_sec + SCALEDOWN_WINDOW_SEC, CPU_RATE_2_16
-    )
+def _container_usd(ledger: dict) -> float:
+    return sum(float(item.get("billed_usd") or 0.0) for item in ledger.get("containers") or [])
 
 
 def _recompute_spent(ledger: dict, *, stop_usd: float = STOP_USD) -> dict:
-    containers = ledger.get("containers") or []
-    container_usd = sum(float(item.get("billed_usd") or 0.0) for item in containers)
-    ledger["containers"] = containers
+    ledger["containers"] = ledger.get("containers") or []
+    container_usd = _container_usd(ledger)
+    # 以前の形の台帳にある支出は、下げない。
+    legacy = float(ledger.get("legacy_usd") or 0.0)
     ledger["container_usd"] = container_usd
-    ledger["spent_usd"] = conservative_spent(ledger_usd=container_usd, modal_usd=ledger.get("modal_usd"))
+    ledger["spent_usd"] = conservative_spent(ledger_usd=container_usd + legacy, modal_usd=ledger.get("modal_usd"))
     ledger["billed_usd"] = ledger["spent_usd"]
     ledger["stop_usd"] = stop_usd
     return ledger
 
 
-def record_remote_container(
-    root: Path,
-    *,
-    name: str,
-    kind: str,
-    remote_wall_sec: float,
-    rate_usd_per_hour: float,
-    ledger_file: str = "ledger.json",
-    stop_usd: float = STOP_USD,
-) -> dict:
-    """遠隔呼び出しの待ち時間と縮小待ちを台帳へ足す。待ち時間は起動を含む。"""
-    if remote_wall_sec < 0:
-        raise ValueError("壁時計の秒は 0 以上")
-    billed_sec = float(remote_wall_sec) + float(SCALEDOWN_WINDOW_SEC)
-    billed = billed_usd(billed_sec, rate_usd_per_hour)
-    path = root / "production" / ledger_file
+def load_cost_ledger(path: Path) -> dict:
     ledger = load_ledger(path)
-    containers = ledger.setdefault("containers", [])
-    containers.append(
-        {
-            "name": name,
-            "kind": kind,
-            "remote_wall_sec": float(remote_wall_sec),
-            "scaledown_sec": SCALEDOWN_WINDOW_SEC,
-            "billed_sec": billed_sec,
-            "rate_usd_per_hour": rate_usd_per_hour,
-            "billed_usd": billed,
-        }
-    )
-    _recompute_spent(ledger, stop_usd=stop_usd)
-    save_ledger(path, ledger)
-    return {
-        "name": name,
-        "kind": kind,
-        "remote_wall_sec": float(remote_wall_sec),
-        "billed_usd": billed,
-        "spent_usd": ledger["spent_usd"],
-    }
-
-
-def close_gpu_bill(root: Path, *, started: float, call_id: str | None, commit) -> dict:
-    """Volume への書き込みまで含めて壁時計を測り、直前の塊の請求を書き直す。"""
-    commit()
-    wall = time.time() - started
-    billed = billed_usd(wall)
-    path = root / "production" / "ledger.json"
-    ledger = load_ledger(path)
-    chunks = ledger.get("chunks") or []
-    if not chunks:
-        raise RuntimeError("請求を閉じる塊が台帳に無い")
-    previous = float(chunks[-1].get("billed_usd") or 0.0)
-    chunks[-1]["gpu_wall_sec"] = wall
-    chunks[-1]["billed_usd"] = billed
-    chunks[-1]["function_call_id"] = call_id
-    chunks[-1]["bill_closed_after_commit"] = True
-    ledger["chunks"] = chunks
-    if ledger.get("containers"):
-        _recompute_spent(ledger)
-    else:
-        ledger["spent_usd"] = float(ledger.get("spent_usd", 0.0)) - previous + billed
-        ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) - previous + billed
-    chunks[-1]["spent_usd"] = ledger["spent_usd"]
-    save_ledger(path, ledger)
-    return {"gpu_wall_sec": wall, "billed_usd": billed, "spent_usd": ledger["spent_usd"], "function_call_id": call_id}
+    if "containers" not in ledger and "legacy_usd" not in ledger:
+        ledger["legacy_usd"] = float(ledger.get("spent_usd") or 0.0)
+    return ledger
 
 
 def _row_matches_app(row, *, app_name: str, app_id: str | None) -> bool:
@@ -150,7 +81,7 @@ def _row_matches_app(row, *, app_name: str, app_id: str | None) -> bool:
     return False
 
 
-def fetch_modal_app_cost(*, started: datetime, app_name: str = APP_NAME) -> dict:
+def fetch_modal_app_cost(*, started: datetime = BUDGET_START, app_name: str = APP_NAME) -> dict:
     """このアプリの Modal 請求を足す。取れないときは modal_usd を空にする。"""
     report = {"modal_usd": None, "modal_report": None, "matched": 0}
     try:
@@ -187,47 +118,160 @@ def fetch_modal_app_cost(*, started: datetime, app_name: str = APP_NAME) -> dict
     return report
 
 
-def refresh_conservative_budget(root: Path, *, started: datetime, dry_run: bool) -> dict:
-    """塊の前に、台帳と Modal の請求の大きい方で投影を見る。"""
-    path = root / "production" / "ledger.json"
-    ledger = load_ledger(path)
-    fetched = fetch_modal_app_cost(started=started)
-    if fetched.get("modal_usd") is not None:
-        ledger["modal_usd"] = float(fetched["modal_usd"])
-    _recompute_spent(ledger)
-    save_ledger(path, ledger)
-    projected = projected_next_chunk_usd(dry_run=dry_run)
-    spent = float(ledger.get("spent_usd") or 0.0)
-    allow = projected_allows_chunk(spent_usd=spent, projected_chunk_usd=projected)
-    return {
-        "allow": allow,
-        "spent_usd": spent,
-        "container_usd": ledger.get("container_usd", 0.0),
-        "modal_usd": ledger.get("modal_usd"),
-        "projected_chunk_usd": projected,
-        "projected_usd": spent + projected,
-        "stop_usd": STOP_USD,
-        "modal_error": fetched.get("modal_error"),
-        "matched": fetched.get("matched", 0),
-    }
+class Budget:
+    """1 つの費用の枠。音声は 85 ドル、曲プラン LLM は 15 ドル。
+
+    2 つの枠は同じ Modal アプリを使うので、請求の合計からもう一方の台帳の分を引く。
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        ledger_file: str = AUDIO_LEDGER,
+        stop_usd: float = STOP_USD,
+        cap_usd: float = CAP_USD,
+        reload=lambda: None,
+        commit=lambda: None,
+        fetch=fetch_modal_app_cost,
+        clock=time.time,
+    ):
+        self.root = Path(root)
+        self.ledger_file = ledger_file
+        self.other_file = LLM_LEDGER if ledger_file == AUDIO_LEDGER else AUDIO_LEDGER
+        self.stop_usd = stop_usd
+        self.cap_usd = cap_usd
+        self.reload = reload
+        self.commit = commit
+        self.fetch = fetch
+        self.clock = clock
+        self._last_tick = clock()
+
+    @property
+    def path(self) -> Path:
+        return self.root / "production" / self.ledger_file
+
+    def _save(self, ledger: dict) -> None:
+        _recompute_spent(ledger, stop_usd=self.stop_usd)
+        save_ledger(self.path, ledger)
+        self.commit()
+
+    def status(self) -> dict:
+        """台帳と Modal の請求を読み直す。Modal の値は下げない。"""
+        self.reload()
+        ledger = load_cost_ledger(self.path)
+        fetched = self.fetch()
+        if fetched.get("modal_usd") is not None:
+            other = _container_usd(load_ledger(self.root / "production" / self.other_file))
+            mine = max(0.0, float(fetched["modal_usd"]) - other)
+            ledger["modal_usd"] = max(float(ledger.get("modal_usd") or 0.0), mine)
+        self._save(ledger)
+        status = {
+            "spent_usd": ledger["spent_usd"],
+            "container_usd": ledger["container_usd"],
+            "modal_usd": ledger.get("modal_usd"),
+            "stop_usd": self.stop_usd,
+            "cap_usd": self.cap_usd,
+            "matched": fetched.get("matched", 0),
+            "modal_error": fetched.get("modal_error"),
+        }
+        if fetched.get("modal_usd") is None:
+            status["billing_warning"] = "Modal の請求が読めないので、台帳だけで判定している"
+            print(f"[費用] {status['billing_warning']}", flush=True)
+        return status
+
+    def allows(self, spent_usd: float, *, rate: float, expected_sec: float, timeout_sec: float) -> bool:
+        expected = billed_usd(expected_sec + SCALEDOWN_WINDOW_SEC, rate)
+        worst = billed_usd(timeout_sec + SCALEDOWN_WINDOW_SEC, rate)
+        return (
+            projected_allows_chunk(spent_usd=spent_usd, projected_chunk_usd=expected, stop_usd=self.stop_usd)
+            and spent_usd + worst <= self.cap_usd
+        )
+
+    def reserve(self, name: str, kind: str, *, rate: float, timeout_sec: float, expected_sec: float | None = None) -> str:
+        """始められるなら、制限時間いっぱいの費用を予約して commit する。"""
+        expected_sec = timeout_sec if expected_sec is None else expected_sec
+        status = self.status()
+        spent = float(status["spent_usd"])
+        if not self.allows(spent, rate=rate, expected_sec=expected_sec, timeout_sec=timeout_sec):
+            raise BudgetExceeded(
+                f"{name} を始めると停止線 {self.stop_usd} ドルか上限 {self.cap_usd} ドルに達する。支出 {spent:.2f} ドル"
+            )
+        entry_id = uuid.uuid4().hex
+        ledger = load_cost_ledger(self.path)
+        ledger.setdefault("containers", []).append(
+            {
+                "id": entry_id,
+                "name": name,
+                "kind": kind,
+                "status": "reserved",
+                "rate_usd_per_hour": rate,
+                "billed_usd": billed_usd(timeout_sec + SCALEDOWN_WINDOW_SEC, rate),
+            }
+        )
+        self._save(ledger)
+        return entry_id
+
+    def settle(self, entry_id: str, remote_wall_sec: float) -> None:
+        self.reload()
+        ledger = load_cost_ledger(self.path)
+        for item in ledger.get("containers") or []:
+            if item.get("id") == entry_id:
+                billed_sec = float(remote_wall_sec) + SCALEDOWN_WINDOW_SEC
+                item.update(
+                    {
+                        "status": "done",
+                        "remote_wall_sec": float(remote_wall_sec),
+                        "billed_sec": billed_sec,
+                        "billed_usd": billed_usd(billed_sec, float(item["rate_usd_per_hour"])),
+                    }
+                )
+                break
+        else:
+            raise RuntimeError("予約が台帳に無い")
+        self._save(ledger)
+
+    def run(self, name: str, kind: str, *, rate: float, timeout_sec: float, call, expected_sec: float | None = None):
+        """予約してから呼び、失敗しても実際の待ち時間を記録する。"""
+        entry_id = self.reserve(name, kind, rate=rate, timeout_sec=timeout_sec, expected_sec=expected_sec)
+        started = self.clock()
+        try:
+            return call()
+        finally:
+            self.settle(entry_id, self.clock() - started)
+
+    def tick(self, name: str, *, rate: float = CPU_RATE_1_4) -> None:
+        """外側のコンテナ自身の時間を、前に記録した分から足す。"""
+        now = self.clock()
+        elapsed = max(0.0, now - self._last_tick)
+        self._last_tick = now
+        self.reload()
+        ledger = load_cost_ledger(self.path)
+        containers = ledger.setdefault("containers", [])
+        entry = next((item for item in containers if item.get("id") == f"outer:{name}"), None)
+        if entry is None:
+            entry = {"id": f"outer:{name}", "name": name, "kind": "cpu", "status": "done", "billed_sec": float(SCALEDOWN_WINDOW_SEC)}
+            containers.append(entry)
+        entry["billed_sec"] += elapsed
+        entry["rate_usd_per_hour"] = rate
+        entry["billed_usd"] = billed_usd(entry["billed_sec"], rate)
+        self._save(ledger)
 
 
 def write_run_summary(root: Path, payload: dict) -> Path:
     dest = root / "production" / "run-summary.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(dest, payload)
     return dest
 
 
-def reconcile_modal_billing(root: Path, *, started: datetime) -> dict:
+def reconcile_modal_billing(root: Path, *, fetch=fetch_modal_app_cost) -> dict:
     """Modal の利用量と台帳の請求を並べる。時間単位の報告なので、短い実行はずれる。"""
-    ledger = load_ledger(root / "production" / "ledger.json")
-    fetched = fetch_modal_app_cost(started=started)
+    ledger = load_ledger(root / "production" / AUDIO_LEDGER)
+    fetched = fetch()
     report = {
         "ledger_billed_usd": ledger.get("billed_usd", ledger.get("spent_usd")),
         "ledger_container_usd": ledger.get("container_usd"),
         "ledger_wall_sec": sum(float(item.get("billed_sec") or 0.0) for item in ledger.get("containers") or []),
-        "gpu_chunk_wall_sec": sum(float(chunk.get("gpu_wall_sec") or 0.0) for chunk in ledger.get("chunks") or []),
         "modal_usd": fetched.get("modal_usd"),
         "modal_report": fetched.get("modal_report"),
         "matched": fetched.get("matched", 0),
@@ -235,7 +279,5 @@ def reconcile_modal_billing(root: Path, *, started: datetime) -> dict:
     }
     if fetched.get("modal_error"):
         report["modal_error"] = fetched["modal_error"]
-    dest = root / "production" / "billing-reconcile.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(root / "production" / "billing-reconcile.json", report)
     return report

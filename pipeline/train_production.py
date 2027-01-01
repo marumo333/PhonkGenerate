@@ -7,29 +7,24 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.nn import functional as F
 
-from pipeline.cost import STOP_USD, billed_usd
+from pipeline.cost import STOP_USD
 from pipeline.curriculum import stage_allowed
-from pipeline.diffusion import ShallowDiffusionAcoustic, diffusion_loss
 from pipeline.evaluate import beat_f_measure, detect_tempo_beats
 from pipeline.loops import decode_mono
-from pipeline.stage1 import grids_from_audio, train_stage1
-from pipeline.mel import HOP, SAMPLE_RATE, wav_to_mel
+from pipeline.fsio import atomic_path, atomic_torch_save, atomic_write_json
+from pipeline.paths import cost_ledger_path, progress_path, train_dir
+from pipeline.stage1 import checkpoint_step, grids_from_audio, train_stage1
+from pipeline.mel import SAMPLE_RATE
 from pipeline.production import (
-    ACOUSTIC_SEC_PER_STEP,
     CHUNK_STEPS,
     VOCODER_MAX_STEPS,
-    VOCODER_SEC_PER_STEP,
-    allow_chunk,
-    finished_stages,
     load_ledger,
-    record_chunk,
-    resume_step,
+    load_progress,
+    record_progress,
+    save_ledger,
 )
 from pipeline.rights import assert_commercial_clean
-from pipeline.stage1 import train_stage1
-from pipeline.train_acoustic import synthetic_batch
 from pipeline.vocoder import BigVGANBase44k, MultiPeriodDiscriminator
 
 BEAT_F_MIN = 0.90
@@ -121,16 +116,17 @@ def rhythm_report(root: Path, items: list[dict]) -> dict:
     }
 
 
-def cache_stage1_grids(root: Path) -> Path:
+def cache_stage1_grids(root: Path, *, dry_run: bool = False) -> Path:
     """音声から格子を作る。CPU 側で一度だけ行い、A100 では読まない。"""
     paths, items = commercial_stage_paths(root, 1)
     if not paths:
         raise RuntimeError("段階 1 の商用音声が無い。先に prepare-stage1 を実行する。")
-    grids = grids_from_audio(paths)
-    dest = root / "production" / "stage1" / "grids.npy"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    np.save(dest, grids)
-    (dest.parent / "grid-count.json").write_text(json.dumps({"items": len(items)}) + "\n", encoding="utf-8")
+    bpms = [item.get("ref_bpm") for item in items if item.get("path")]
+    grids = grids_from_audio(paths, bpms)
+    dest = train_dir(root, dry_run=dry_run) / "stage1" / "grids.npy"
+    with atomic_path(dest) as part:
+        np.save(part, grids)
+    atomic_write_json(dest.parent / "grid-count.json", {"items": len(items)})
     return dest
 
 
@@ -141,21 +137,22 @@ def train_stage1_chunk(
     container_started: float | None = None,
     dry_run: bool = False,
 ) -> dict:
-    """A100 の内側。格子とチェックポイントを読み、GPU の学習だけを行う。"""
+    """A100 の内側。格子とチェックポイントを読み、GPU の学習だけを行う。
+
+    再開は重みに記録したステップから行う。中断しても、状態の記録とずれて止まらない。
+    """
     from pipeline.production import STRETCH_MINUTES
 
     began = time.time() if container_started is None else container_started
-    ledger_path = root / "production" / "ledger.json"
-    ledger = load_ledger(ledger_path)
     paths, items = commercial_stage_paths(root, 1)
-    grid_path = root / "production" / "stage1" / "grids.npy"
+    out_dir = train_dir(root, dry_run=dry_run) / "stage1"
+    grid_path = out_dir / "grids.npy"
     if not grid_path.exists():
         raise RuntimeError("段階 1 の格子が無い。先に CPU 側で格子を作る。")
     grids = np.load(grid_path)
-    out_dir = root / "production" / "stage1"
     checkpoint = out_dir / "stage1.pt"
-    start = resume_step(ledger, 1)
-    deadline = began + (3600.0 if dry_run else STRETCH_MINUTES * 60.0)
+    start = checkpoint_step(checkpoint)
+    deadline = began + (600.0 if dry_run else STRETCH_MINUTES * 60.0)
     ran = 0
     report = {"steps_ran": 0, "loss_last": None}
     while True:
@@ -172,24 +169,13 @@ def train_stage1_chunk(
         if dry_run or int(report["steps_ran"]) == 0 or time.time() >= deadline:
             break
     wall = time.time() - began
-    spent = float(ledger.get("spent_usd", 0.0)) + billed_usd(wall)
-    record_chunk(
-        ledger_path,
-        stage=1,
-        steps_done=start + ran,
-        sec_per_step=(wall / ran) if ran else 0.0,
-        spent_usd=spent,
-        wall_sec=wall,
-        billed=billed_usd(wall),
-    )
+    record_progress(progress_path(root, dry_run=dry_run), stage=1, steps_done=start + ran, wall_sec=wall)
     return {
         "stage": 1,
         "device": _device(),
         "steps_ran": ran,
         "steps_done": start + ran,
         "gpu_wall_sec": wall,
-        "billed_usd": billed_usd(wall),
-        "spent_usd": spent,
         "checkpoint": str(checkpoint),
         "loss_last": report.get("loss_last"),
     }
@@ -215,7 +201,7 @@ def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_c
     calibration = calibrate_stage1_once(root)
     reports = []
     for _ in range(max_chunks):
-        ledger = load_ledger(root / "production" / "ledger.json")
+        ledger = load_ledger(cost_ledger_path(root))
         if float(ledger.get("spent_usd", 0.0)) >= STOP_USD:
             break
         reports.append(train_stage1_chunk(root, chunk_steps=chunk_steps))
@@ -235,15 +221,6 @@ def train_stage1_production(root: Path, *, chunk_steps: int = CHUNK_STEPS, max_c
     }
     (root / "production" / "stage1-report.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
-
-
-def train_acoustic_production(root: Path, *, steps: int | None = None, container_started: float | None = None) -> dict:
-    from pipeline.acoustic_data import acoustic_missing
-
-    missing = acoustic_missing(root)
-    if missing:
-        raise RuntimeError("音響の学習データが足りない: " + " / ".join(missing))
-    raise RuntimeError("音響の学習データはあるが、この入口はまだ塊の学習を始めていない")
 
 
 def _vocoder_paths(root: Path) -> list[Path]:
@@ -279,18 +256,18 @@ def train_vocoder_production(
     began = time.time() if container_started is None else container_started
     enable_compile_cache(root)
     paths = _vocoder_paths(root)
-    cache = precompute_vocoder_cache(root, paths)
-    ledger_path = root / "production" / "ledger.json"
-    ledger = load_ledger(ledger_path)
+    work = train_dir(root, dry_run=dry_run)
+    cache = precompute_vocoder_cache(work, paths)
+    state_path = progress_path(root, dry_run=dry_run)
     device = _device()
     enable_cuda_math()
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
     opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
-    out_dir = root / "production" / "vocoder"
+    out_dir = work / "vocoder"
     checkpoint = out_dir / "vocoder.pt"
-    start = int(ledger.get("vocoder", {}).get("steps_done", 0))
+    start = 0
     if checkpoint.exists():
         payload = torch.load(checkpoint, map_location=device, weights_only=True)
         generator.load_state_dict(payload["generator"])
@@ -301,10 +278,9 @@ def train_vocoder_production(
         start = int(payload["step"])
     if start >= VOCODER_MAX_STEPS:
         return {"steps_done": start, "stopped": "max-steps"}
-    spent_before = float(ledger.get("spent_usd", 0.0))
-    if spent_before >= STOP_USD:
+    if float(load_ledger(cost_ledger_path(root)).get("spent_usd", 0.0)) >= STOP_USD:
         raise RuntimeError("80 ドルの投影停止を超えるので、ボコーダの区間を始めない")
-    deadline = began + (3600.0 if dry_run else STRETCH_MINUTES * 60.0)
+    deadline = began + (600.0 if dry_run else STRETCH_MINUTES * 60.0)
     step_limit = 2 if dry_run else (steps if steps is not None else VOCODER_MAX_STEPS - start)
     step_limit = min(step_limit, VOCODER_MAX_STEPS - start)
     raw_generator = generator
@@ -361,8 +337,7 @@ def train_vocoder_production(
         ran += 1
         phase_seconds.setdefault(str(segment), []).append(time.time() - step_began)
         if ran % VOCODER_CHECKPOINT_EVERY == 0:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            torch.save(
+            atomic_torch_save(
                 {
                     "generator": raw_generator.state_dict(),
                     "discriminator": raw_discriminator.state_dict(),
@@ -372,8 +347,7 @@ def train_vocoder_production(
                 },
                 checkpoint,
             )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    torch.save(
+    atomic_torch_save(
         {
             "generator": raw_generator.state_dict(),
             "discriminator": raw_discriminator.state_dict(),
@@ -384,39 +358,28 @@ def train_vocoder_production(
         checkpoint,
     )
     wall = time.time() - began
-    billed = billed_usd(wall)
-    spent = spent_before + billed
     phase_rates = {
         key: (sum(values) / len(values) if values else None) for key, values in phase_seconds.items()
     }
-    ledger = load_ledger(ledger_path)
-    ledger["spent_usd"] = spent
-    ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) + billed
-    previous_phases = dict((ledger.get("vocoder") or {}).get("phase_sec_per_step") or {})
+    progress = load_progress(state_path)
+    previous_phases = dict((progress.get("vocoder") or {}).get("phase_sec_per_step") or {})
     previous_phases.update(phase_rates)
-    ledger["vocoder"] = {
+    progress["vocoder"] = {
         "steps_done": start + ran,
         "sec_per_step": wall / max(1, ran),
         "gpu_wall_sec": wall,
-        "billed_usd": billed,
         "from_scratch": True,
         "batch": 16,
         "segment": vocoder_segment_for_step(start + ran),
         "phase_sec_per_step": previous_phases,
     }
-    ledger.setdefault("chunks", []).append(
-        {"stage": "vocoder", "steps_done": start + ran, "gpu_wall_sec": wall, "billed_usd": billed, "spent_usd": spent}
-    )
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+    save_ledger(state_path, progress)
     return {
         "steps_done": start + ran,
         "steps_ran": ran,
         "device": device,
         "loss_last": None if last is None else float(last.cpu()),
         "gpu_wall_sec": wall,
-        "billed_usd": billed,
-        "spent_usd": spent,
         "batch": 16,
         "segment": vocoder_segment_for_step(max(0, start + ran - 1)),
         "phase_sec_per_step": phase_rates,

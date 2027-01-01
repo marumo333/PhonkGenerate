@@ -69,7 +69,8 @@ class DatasetTest(unittest.TestCase):
         self.assertEqual(len(items), 100)
         with tempfile.TemporaryDirectory() as tmp:
             manifest = write_dataset(Path(tmp), plan_count=8, requests_each=2, seed=7)
-            train = (Path(tmp) / "llm" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+            train = (Path(tmp) / "llm" / "train-dry.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertFalse((Path(tmp) / "llm" / "train.jsonl").exists())
         self.assertEqual(manifest["license"], "dry-fixture")
         self.assertTrue(manifest["eval_disjoint"])
         held = eval_prompts()
@@ -78,7 +79,9 @@ class DatasetTest(unittest.TestCase):
 
     def test_rule_eval_reports_rates(self):
         items = load_eval_items()[:10]
-        report = evaluate_items(items)
+        with self.assertRaises(TypeError):
+            evaluate_items(items)
+        report = evaluate_items(items, predict=lambda prompt: make_plan(prompt, seed=0))
         self.assertEqual(report["items"], 10)
         self.assertGreaterEqual(report["schema_pct"], 1.0)
         plan = make_plan(items[0]["prompt"], seed=1)

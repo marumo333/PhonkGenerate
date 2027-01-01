@@ -58,17 +58,21 @@ def _read_wav(path: Path, sample_rate: int) -> np.ndarray:
     return pcm
 
 
-def onset_grid(audio: np.ndarray, sample_rate: int = 22050, bars: int = 8) -> np.ndarray:
+def onset_grid(audio: np.ndarray, sample_rate: int = 22050, bars: int = 8, bpm: float | None = None) -> np.ndarray:
     """先頭から bars 小節ぶん、各ステップの帯域エネルギーが中央値を超えたかを返す。
 
     戻り値の形は [bars * STEPS, BANDS]。テンポ推定はせず、区間を等分する。
+    BPM が分かる素材は、1 ステップを 16 分音符にする。短いループは繰り返して埋める。
     """
     total_steps = STEPS * bars
     if audio.size < total_steps:
         audio = np.pad(audio, (0, total_steps - audio.size))
-    # 長すぎる曲は先頭 8 小節相当として、全体を 8 小節に畳まず先頭だけ使う。
-    window = min(audio.size, sample_rate * 16)
-    clip = audio[:window]
+    if bpm:
+        window = int(round(sample_rate * bars * 4 * 60.0 / float(bpm)))
+        clip = np.resize(audio, window) if audio.size < window else audio[:window]
+    else:
+        # BPM が分からない素材は、先頭の最大 16 秒を等分する。
+        clip = audio[: min(audio.size, sample_rate * 16)]
     edges = np.linspace(0, clip.size, total_steps + 1, dtype=int)
     grid = np.zeros((total_steps, BANDS), dtype=np.float32)
     spectrums = []

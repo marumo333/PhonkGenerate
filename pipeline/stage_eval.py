@@ -1,5 +1,6 @@
 """外側の評価。合格は、モデルが生成した音声で見る。
 
+歌唱は、学習に入れない評価用の文（50 以上）を全部生成して見る。
 つくよみちゃんのレンダリングは、CER の参照にだけ使う。
 """
 from __future__ import annotations
@@ -12,8 +13,13 @@ import numpy as np
 import torch
 
 from pipeline.cost import STOP_USD
+from pipeline.eval_scores import MIN_PHRASES
 from pipeline.evaluate import beat_f_measure, detect_pitch, detect_tempo_beats
-from pipeline.loops import decode_mono, write_wav
+from pipeline.fsio import atomic_write_json
+from pipeline.loops import BANDS, decode_mono, write_wav
+from pipeline.manifest import sha256_file
+from pipeline.paths import cost_ledger_path, train_dir
+from pipeline.phonemes import label_frames
 from pipeline.production import load_ledger
 from pipeline.tempo import beat_grid
 
@@ -22,8 +28,15 @@ TEMPO_ERR_MAX = 1.0
 BEAT_F_MIN = 0.90
 CER_MARGIN = 0.10
 CER_CAP = 0.20
+PHRASE_CER_MAX = 0.30
+PHRASE_SHARE_MIN = 0.80
 WHISPER_ID = "openai/whisper-large-v3-turbo"
 WHISPER_REV = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
+# パターンの判定で試すテンポ。1 ステップは学習の格子と同じ 16 分音符。
+EVAL_BPMS = (100.0, 120.0, 140.0)
+PATTERN_STEPS = 128
+DRY_PHRASES = 2
+HOP_SEC = 512 / 44100
 
 
 def cer_limit(reference_cer: float) -> float:
@@ -49,26 +62,41 @@ def normalize_cer_text(text: str) -> str:
     return "".join(chars)
 
 
-def pitch_hit_rate(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50.0) -> float:
+def pitch_hits(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50.0) -> tuple[int, int]:
+    """基準で有声の全フレームを分母にする。予測が無声のフレームは外れに数える。
+
+    mir_eval の raw pitch accuracy と同じ定義。0 以下は無声。
+    """
     heard = np.asarray(heard, dtype=np.float64)
     expected = np.asarray(expected, dtype=np.float64)
-    if heard.size == 0 or heard.size != expected.size:
-        return 0.0
-    delta = np.abs(1200.0 * np.log2(np.clip(heard, 1e-6, None) / np.clip(expected, 1e-6, None)))
-    return float(np.mean(delta <= cents))
+    if heard.size != expected.size:
+        raise ValueError("音高の長さが違う")
+    voiced = expected > 0
+    sung = voiced & (heard > 0)
+    delta = np.full(expected.shape, np.inf)
+    delta[sung] = np.abs(1200.0 * np.log2(heard[sung] / expected[sung]))
+    return int(np.sum(delta <= cents)), int(np.sum(voiced))
 
 
-def evaluate_stage(root: Path, stage: int, *, dry_run: bool) -> dict:
-    ledger = load_ledger(root / "production" / "ledger.json")
+def pitch_hit_rate(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50.0) -> float:
+    hits, total = pitch_hits(heard, expected, cents=cents)
+    return hits / total if total else 0.0
+
+
+def evaluate_stage(root: Path, stage: int, *, dry_run: bool, transcribe=None) -> dict:
+    ledger = load_ledger(cost_ledger_path(root))
     spent = float(ledger.get("spent_usd", 0.0))
     if spent >= STOP_USD:
         return {"stage": stage, "decision": "stop", "reason": "80 ドルの投影停止", "spent_usd": spent}
-    out = root / "production" / "eval" / f"stage{stage}"
+    train = train_dir(root, dry_run=dry_run)
+    out = train / "eval" / f"stage{stage}"
     out.mkdir(parents=True, exist_ok=True)
     if stage in {1, 2, 5}:
-        report = _evaluate_rhythm(root, stage, out)
+        report = _evaluate_rhythm(train, stage, out)
     else:
-        report = _evaluate_singing(root, stage, out)
+        report = _evaluate_singing(
+            root, train, stage, out, transcribe=transcribe or WhisperTranscriber(), limit=DRY_PHRASES if dry_run else None
+        )
     if dry_run:
         report["decision"] = "advance"
         report["dry_run"] = True
@@ -78,12 +106,19 @@ def evaluate_stage(root: Path, stage: int, *, dry_run: bool) -> dict:
     else:
         report["decision"] = "continue"
     report["spent_usd"] = spent
-    (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(out / "report.json", report)
     return report
 
 
-def _evaluate_rhythm(root: Path, stage: int, out: Path) -> dict:
-    checkpoint = _pattern_checkpoint(root, stage)
+def _pattern_checkpoint(train: Path, stage: int) -> Path | None:
+    """段階ごとの重みだけを使う。別の段階の重みで代用しない。"""
+    name = "stage1.pt" if stage == 1 else "pattern.pt"
+    path = train / f"stage{stage}" / name
+    return path if path.exists() else None
+
+
+def _evaluate_rhythm(train: Path, stage: int, out: Path) -> dict:
+    checkpoint = _pattern_checkpoint(train, stage)
     if checkpoint is None:
         return {
             "stage": stage,
@@ -91,109 +126,102 @@ def _evaluate_rhythm(root: Path, stage: int, out: Path) -> dict:
             "source_kind": "generated",
             "reason": "パターンモデルのチェックポイントが無く、生成音声を作れない",
         }
-    wav = out / "generated.wav"
-    bpm = 120.0
-    _render_pattern(checkpoint, wav, bpm)
-    audio = decode_mono(wav, 44100)
-    tempo, beats = detect_tempo_beats(audio, 44100)
-    tempo_error = abs(float(tempo) - bpm)
-    reference = np.asarray(beat_grid(bpm, audio.size / 44100))
-    f_measure = beat_f_measure(reference, beats)
-    ok = tempo_error <= TEMPO_ERR_MAX and f_measure >= BEAT_F_MIN
-    return {
+    grid = generate_grid(checkpoint, PATTERN_STEPS)
+    problem = degenerate_grid(grid)
+    rows = []
+    for bpm in EVAL_BPMS:
+        wav = out / f"generated-{int(bpm)}.wav"
+        render_grid(grid, wav, bpm)
+        audio = decode_mono(wav, 44100)
+        if np.any(audio):
+            tempo, beats = detect_tempo_beats(audio, 44100)
+        else:
+            tempo, beats = 0.0, np.asarray([])
+        tempo_error = abs(float(tempo) - bpm)
+        reference = np.asarray(beat_grid(bpm, audio.size / 44100))
+        f_measure = beat_f_measure(reference, beats) if len(beats) else 0.0
+        rows.append({"bpm": bpm, "tempo_error": tempo_error, "beat_f": f_measure, "generated": str(wav)})
+    ok = problem is None and all(r["tempo_error"] <= TEMPO_ERR_MAX and r["beat_f"] >= BEAT_F_MIN for r in rows)
+    report = {
         "stage": stage,
-        "tempo_error": tempo_error,
-        "beat_f": f_measure,
+        "tempo_error": max(r["tempo_error"] for r in rows),
+        "beat_f": min(r["beat_f"] for r in rows),
+        "by_bpm": rows,
         "passed": ok,
-        "generated": str(wav),
         "source_kind": "generated",
+        "checkpoint": str(checkpoint),
     }
+    if problem:
+        report["reason"] = problem
+    return report
 
 
-def _pattern_checkpoint(root: Path, stage: int) -> Path | None:
-    candidates = [
-        root / "production" / f"stage{stage}" / "pattern.pt",
-        root / "production" / "stage1" / "stage1.pt",
-        root / "production" / f"stage{stage}" / "stage1.pt",
-    ]
-    for path in candidates:
-        if path.exists():
-            return path
-    return None
-
-
-def _render_pattern(checkpoint: Path, wav: Path, bpm: float) -> None:
+def generate_grid(checkpoint: Path, steps: int) -> np.ndarray:
+    """拍の頭のキック 1 つから、次のステップを自分の出力で順に伸ばす。"""
     from pipeline.stage1 import LoopPatternModel
 
     payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
     model = LoopPatternModel()
     model.load_state_dict(payload["model"])
     model.eval()
-    grid = torch.zeros(1, 16, 3)
+    grid = torch.zeros(1, 1, BANDS)
+    grid[0, 0, 0] = 1.0
     with torch.no_grad():
-        predicted = torch.sigmoid(model(grid))[0]
+        while grid.size(1) < steps:
+            following = (torch.sigmoid(model(grid)[:, -1:]) > 0.5).float()
+            grid = torch.cat([grid, following], dim=1)
+    return grid[0].numpy()
+
+
+def degenerate_grid(grid: np.ndarray) -> str | None:
+    """全部鳴る、全部鳴らない、全ステップが同じ出力は、拍が合っても合格にしない。"""
+    low = grid[:, 0]
+    if not np.any(low) or np.all(low > 0):
+        return "低域が全部鳴るか、一度も鳴らない"
+    if np.all(grid == grid[0]):
+        return "全ステップが同じ"
+    return None
+
+
+def render_grid(grid: np.ndarray, wav: Path, bpm: float) -> None:
     sr = 44100
-    seconds = 4.0
-    audio = np.zeros(int(seconds * sr), dtype=np.float32)
-    step = seconds / predicted.size(0)
-    for index, active in enumerate(predicted[:, 0].tolist()):
-        if active < 0.5:
-            continue
-        start = int(index * step * sr)
-        audio[start : start + int(0.01 * sr)] = 0.9
-    if not np.any(audio):
-        # 予測が空でも、生成した無音を判定に渡す。固定クリックにはしない。
-        audio[0] = 0.0
+    step = 60.0 / bpm / 4.0
+    audio = np.zeros(int(round(grid.shape[0] * step * sr)), dtype=np.float32)
+    sounds = ((60.0, 28.0, 0.9), (1800.0, 60.0, 0.15), (6000.0, 90.0, 0.08))
+    for index, row in enumerate(grid):
+        start = int(round(index * step * sr))
+        for band, (freq, decay, level) in enumerate(sounds):
+            if row[band] < 0.5:
+                continue
+            length = min(int(0.06 * sr), audio.size - start)
+            t = np.arange(length) / sr
+            audio[start : start + length] += (level * np.exp(-t * decay) * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+            if band == 0:
+                click = min(int(0.006 * sr), audio.size - start)
+                audio[start : start + click] += 0.4
     write_wav(wav, audio, sr)
 
 
-def _evaluate_singing(root: Path, stage: int, out: Path) -> dict:
-    acoustic = root / "production" / "acoustic" / "acoustic.pt"
-    vocoder = root / "production" / "vocoder" / "vocoder.pt"
-    renders = sorted((root / "commercial" / "renders").glob("*.wav"))
-    if not acoustic.exists() or not vocoder.exists():
-        return {
-            "stage": stage,
-            "passed": False,
-            "source_kind": "generated",
-            "reason": "音響モデルかボコーダのチェックポイントが無く、生成した歌声を作れない",
-        }
-    if not renders:
-        return {"stage": stage, "passed": False, "source_kind": "generated", "reason": "CER の参照になるレンダリングが無い"}
-    reference_wav = renders[0]
-    labels = json.loads(reference_wav.with_name(reference_wav.stem + ".labels.json").read_text(encoding="utf-8"))
-    generated = out / "generated.wav"
-    _render_singing(acoustic, vocoder, labels, generated)
-    audio = decode_mono(generated, 44100)
-    f0, voiced = detect_pitch(audio, 44100)
-    expected = _expected_f0(labels, f0.size, audio.size / 44100)
-    heard = np.where(voiced, f0, 0.0)
-    rate = pitch_hit_rate(heard[voiced], expected[voiced]) if np.any(voiced) else 0.0
-    generated_cer = _cer(generated, labels)
-    reference_cer = _cer(reference_wav, labels)
-    if generated_cer is None or reference_cer is None:
-        return {
-            "stage": stage,
-            "passed": False,
-            "source_kind": "generated",
-            "reason": "whisper-large-v3-turbo が無く、CER を測れない",
-            "pitch_rate": rate,
-            "generated": str(generated),
-            "reference_kind": "tsukuyomi-render",
-        }
-    limit = cer_limit(reference_cer)
-    ok = rate >= PITCH_MIN and generated_cer <= limit
-    return {
-        "stage": stage,
-        "pitch_rate": rate,
-        "cer": generated_cer,
-        "reference_cer": reference_cer,
-        "cer_limit": limit,
-        "passed": ok,
-        "generated": str(generated),
-        "source_kind": "generated",
-        "reference_kind": "tsukuyomi-render",
-    }
+class WhisperTranscriber:
+    """Whisper を一度だけ読み、音声ファイルを書き起こす。"""
+
+    def __init__(self):
+        self._loaded = None
+
+    def __call__(self, wav: Path) -> str:
+        if self._loaded is None:
+            from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+            processor = WhisperProcessor.from_pretrained(WHISPER_ID, revision=WHISPER_REV)
+            model = WhisperForConditionalGeneration.from_pretrained(WHISPER_ID, revision=WHISPER_REV)
+            model.eval()
+            self._loaded = (processor, model)
+        processor, model = self._loaded
+        audio = decode_mono(wav, 16000)
+        inputs = processor(audio, sampling_rate=16000, return_tensors="pt")
+        with torch.no_grad():
+            ids = model.generate(inputs.input_features, language="ja", temperature=0.0)
+        return processor.batch_decode(ids, skip_special_tokens=True)[0]
 
 
 def _expected_f0(labels: dict, frames: int, duration: float) -> np.ndarray:
@@ -208,48 +236,29 @@ def _expected_f0(labels: dict, frames: int, duration: float) -> np.ndarray:
     return expected
 
 
-def _render_singing(acoustic_path: Path, vocoder_path: Path, labels: dict, wav: Path) -> None:
-    from pipeline.curriculum_data import _phoneme_id
+def _load_singers(acoustic_path: Path, vocoder_path: Path):
     from pipeline.diffusion import ShallowDiffusionAcoustic
     from pipeline.vocoder import BigVGANBase44k
 
-    phones = [_phoneme_id(str(label["phoneme"])) for label in labels["labels"]]
-    pitches = [int(label["note"]) for label in labels["labels"]]
-    durations = [max(1, int(round(float(label["duration_sec"]) * 44100 / 512))) for label in labels["labels"]]
-    frames = max(32, sum(durations))
-    device = "cpu"
-    model = ShallowDiffusionAcoustic().to(device)
-    payload = torch.load(acoustic_path, map_location=device, weights_only=True)
-    model.load_state_dict(payload["model"])
+    model = ShallowDiffusionAcoustic()
+    model.load_state_dict(torch.load(acoustic_path, map_location="cpu", weights_only=True)["model"])
     model.eval()
+    generator = BigVGANBase44k()
+    generator.load_state_dict(torch.load(vocoder_path, map_location="cpu", weights_only=True)["generator"])
+    generator.eval()
+    return model, generator
+
+
+def _render_singing(model, generator, labels: dict, wav: Path) -> None:
+    phones, pitches, durations = label_frames(labels["labels"], hop_sec=HOP_SEC)
+    frames = max(32, sum(durations))
     ph = torch.tensor([phones], dtype=torch.long)
     pitch = torch.tensor([pitches], dtype=torch.long)
     dur = torch.tensor([durations], dtype=torch.long)
     with torch.no_grad():
         mel = model.sample(ph, pitch, dur, frames)
-        generator = BigVGANBase44k()
-        voc = torch.load(vocoder_path, map_location=device, weights_only=True)
-        generator.load_state_dict(voc["generator"])
-        generator.eval()
         wave = generator(mel.transpose(1, 2))[0, 0].cpu().numpy()
     write_wav(wav, wave.astype(np.float32), 44100)
-
-
-def _cer(wav: Path, labels: dict) -> float | None:
-    try:
-        from transformers import WhisperForConditionalGeneration, WhisperProcessor
-    except ImportError:
-        return None
-    processor = WhisperProcessor.from_pretrained(WHISPER_ID, revision=WHISPER_REV)
-    model = WhisperForConditionalGeneration.from_pretrained(WHISPER_ID, revision=WHISPER_REV)
-    audio = decode_mono(wav, 16000)
-    inputs = processor(audio, sampling_rate=16000, return_tensors="pt")
-    with torch.no_grad():
-        ids = model.generate(inputs.input_features, language="ja", temperature=0.0)
-    text = processor.batch_decode(ids, skip_special_tokens=True)[0]
-    reference = normalize_cer_text("".join(str(label["phoneme"]) for label in labels["labels"]))
-    heard = normalize_cer_text(text)
-    return _edit(reference, heard) / max(1, len(reference))
 
 
 def _edit(left: str, right: str) -> int:
@@ -263,3 +272,78 @@ def _edit(left: str, right: str) -> int:
             rows[j] = min(rows[j] + 1, rows[j - 1] + 1, previous + cost)
             previous = current
     return rows[-1]
+
+
+def _evaluate_singing(
+    root: Path, train: Path, stage: int, out: Path, *, transcribe, limit: int | None
+) -> dict:
+    base = {"stage": stage, "source_kind": "generated", "reference_kind": "tsukuyomi-render"}
+    acoustic = train / "acoustic" / "acoustic.pt"
+    vocoder = train / "vocoder" / "vocoder.pt"
+    if not acoustic.exists() or not vocoder.exists():
+        return {**base, "passed": False, "reason": "音響モデルかボコーダのチェックポイントが無く、生成した歌声を作れない"}
+    renders = sorted((root / "commercial" / "eval-renders").glob("*.wav"))
+    if limit is not None:
+        renders = renders[:limit]
+    if not renders or (limit is None and len(renders) < MIN_PHRASES):
+        return {
+            **base,
+            "passed": False,
+            "reason": f"CER の参照になる評価用レンダリングが {len(renders)} 件しか無い。{MIN_PHRASES} 件以上が要る",
+        }
+    model, generator = _load_singers(acoustic, vocoder)
+    cache_path = root / "production" / "reference-transcripts.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+    generated_dir = out / "generated"
+    generated_dir.mkdir(parents=True, exist_ok=True)
+    hits = voiced_total = 0
+    errors = reference_errors = characters = 0
+    phrase_cers = []
+    for reference_wav in renders:
+        labels = json.loads(reference_wav.with_name(reference_wav.stem + ".labels.json").read_text(encoding="utf-8"))
+        target = normalize_cer_text(str(labels["text"]))
+        generated = generated_dir / reference_wav.name
+        _render_singing(model, generator, labels, generated)
+        audio = decode_mono(generated, 44100)
+        f0, voiced = detect_pitch(audio, 44100)
+        # 参照は UTAU の時間軸。生成が短くても、参照の有声フレーム全部を分母にする。
+        duration = audio.size / 44100
+        reference_duration = max(duration, float(labels.get("duration_sec") or duration))
+        frames = max(f0.size, int(np.ceil(f0.size * reference_duration / max(duration, 1e-6))))
+        heard = np.zeros(frames, dtype=np.float64)
+        heard[: f0.size] = np.where(voiced, f0, 0.0)
+        phrase_hits, phrase_total = pitch_hits(heard, _expected_f0(labels, frames, reference_duration))
+        hits += phrase_hits
+        voiced_total += phrase_total
+        distance = _edit(target, normalize_cer_text(transcribe(generated)))
+        errors += distance
+        characters += len(target)
+        phrase_cers.append(distance / max(1, len(target)))
+        key = f"{reference_wav.name}:{sha256_file(reference_wav)}"
+        if key not in cache:
+            cache[key] = transcribe(reference_wav)
+        reference_errors += _edit(target, normalize_cer_text(cache[key]))
+    atomic_write_json(cache_path, cache)
+    pitch_rate = hits / voiced_total if voiced_total else 0.0
+    cer = errors / max(1, characters)
+    reference_cer = reference_errors / max(1, characters)
+    limit_value = cer_limit(reference_cer)
+    share = sum(value <= PHRASE_CER_MAX for value in phrase_cers) / len(phrase_cers)
+    ok = (
+        len(phrase_cers) >= MIN_PHRASES
+        and pitch_rate >= PITCH_MIN
+        and cer <= limit_value
+        and share >= PHRASE_SHARE_MIN
+    )
+    return {
+        **base,
+        "phrases": len(phrase_cers),
+        "pitch_rate": pitch_rate,
+        "cer": cer,
+        "reference_cer": reference_cer,
+        "cer_limit": limit_value,
+        "phrase_cer_share": share,
+        "phrase_cer_share_min": PHRASE_SHARE_MIN,
+        "passed": ok,
+        "generated": str(generated_dir),
+    }

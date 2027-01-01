@@ -62,11 +62,15 @@ class ShallowDiffusionAcoustic(nn.Module):
         step_index = max(1, min(DIFFUSION_STEPS - 1, shallow_k))
         alpha = self.alpha_bar[step_index - 1]
         current = alpha.sqrt() * draft + (1.0 - alpha).sqrt() * torch.randn_like(draft)
-        schedule = torch.linspace(step_index, 1, steps, device=draft.device).long()
-        for step in schedule:
+        # DDIM（eta = 0）。予測した雑音から元のメルを戻し、次の段の雑音の量で混ぜ直す。
+        schedule = torch.unique_consecutive(torch.linspace(step_index, 1, steps, device=draft.device).long()).tolist()
+        for position, step in enumerate(schedule):
             step_batch = torch.full((draft.size(0),), int(step), device=draft.device, dtype=torch.long)
             pred = self.denoise(current, cond, step_batch)
-            current = current - pred
+            now = self.alpha_bar[int(step) - 1]
+            clean = (current - (1.0 - now).sqrt() * pred) / now.sqrt()
+            following = self.alpha_bar[int(schedule[position + 1]) - 1] if position + 1 < len(schedule) else now.new_tensor(1.0)
+            current = following.sqrt() * clean + (1.0 - following).sqrt() * pred
         return current
 
 

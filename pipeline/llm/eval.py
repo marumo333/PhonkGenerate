@@ -6,11 +6,35 @@ import time
 from pathlib import Path
 
 from pipeline.llm.filters import _ngrams
-from pipeline.llm.plans import make_plan
 from pipeline.song_plan import validate_plan
 
 
+EXPECT_KEYS = {"bpm", "bpm_range", "mode", "key", "vocal", "vocal_style", "style_any", "mood"}
+DARK_STYLES = {"dark-phonk", "drift-phonk"}
+
+
+def _styles(plan: dict) -> set[str]:
+    return set(plan.get("style") or [])
+
+
+# 曲プランに雰囲気の項目は無いので、観測できる項目に写して見る。
+MOOD_CHECKS = {
+    "bright": lambda plan: plan.get("mode") == "major" or "bright-jpop" in _styles(plan),
+    "dark": lambda plan: plan.get("mode") == "minor" or bool(_styles(plan) & DARK_STYLES),
+    "切ない": lambda plan: plan.get("mode") == "minor" or 70 <= int(plan.get("bpm", 0)) <= 100,
+    "chill": lambda plan: "lofi" in _styles(plan) or 70 <= int(plan.get("bpm", 0)) <= 100,
+    "energetic": lambda plan: int(plan.get("bpm", 0)) >= 125,
+    "aggressive": lambda plan: int(plan.get("bpm", 0)) >= 140 or bool(_styles(plan) & DARK_STYLES),
+}
+
+
 def intent_pass(plan: dict, expect: dict) -> bool:
+    unknown = set(expect) - EXPECT_KEYS
+    if unknown:
+        raise ValueError(f"知らない期待の項目: {sorted(unknown)}")
+    for mood in expect.get("mood") or []:
+        if not MOOD_CHECKS[mood](plan):
+            return False
     if "bpm" in expect and plan.get("bpm") != expect["bpm"]:
         return False
     if "bpm_range" in expect:
@@ -53,8 +77,8 @@ def copy_rate(texts: list[str], references: list[str]) -> float:
     return copied / len(texts)
 
 
-def evaluate_items(items: list[dict], *, predict=None) -> dict:
-    predict = predict or (lambda prompt: make_plan(prompt, seed=0))
+def evaluate_items(items: list[dict], *, predict) -> dict:
+    """predict は依頼文から曲プランを返すモデル。規則の生成器で代用しない。"""
     parsed = 0
     schema_ok = 0
     intent_ok = 0

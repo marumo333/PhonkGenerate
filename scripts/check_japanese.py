@@ -65,7 +65,7 @@ def main() -> None:
             bad.append(f"{path.relative_to(ROOT)}:{line_no}: {line}")
     for message in unpushed_messages():
         for line_no, line in prose_hits(message):
-            bad.append(f"commit:{line_no}: {line}")
+            bad.append(f"コミット:{line_no}: {line}")
     if bad:
         print("失敗  英語の散文がある:\n  " + "\n  ".join(bad), file=sys.stderr)
         raise SystemExit(1)

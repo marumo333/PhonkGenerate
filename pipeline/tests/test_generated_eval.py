@@ -30,22 +30,66 @@ class PitchRuleTest(unittest.TestCase):
         self.assertAlmostEqual(rate, 0.9)
 
 
+class PitchDefinitionTest(unittest.TestCase):
+    def test_missing_voice_counts_against_the_rate_like_mir_eval(self):
+        import mir_eval
+
+        expected = np.full(1000, 440.0)
+        heard = np.zeros(1000)
+        heard[:100] = 440.0
+        self.assertAlmostEqual(pitch_hit_rate(heard, expected), 0.1)
+        times = np.arange(1000) * 0.01
+        reference = mir_eval.melody.raw_pitch_accuracy(
+            *mir_eval.melody.to_cent_voicing(times, expected, times, heard)
+        )
+        self.assertAlmostEqual(pitch_hit_rate(heard, expected), reference)
+
+    def test_frames_silent_in_the_score_are_not_counted(self):
+        expected = np.array([440.0, 0.0, 440.0, 0.0])
+        heard = np.array([440.0, 440.0, 440.0, 440.0])
+        self.assertAlmostEqual(pitch_hit_rate(heard, expected), 1.0)
+
+
+def _write_reference(root: Path, name: str = "eval-000") -> Path:
+    render = root / "commercial" / "eval-renders"
+    render.mkdir(parents=True, exist_ok=True)
+    wav = render / f"{name}.wav"
+    audio = np.zeros(22050, dtype=np.float32)
+    audio[::200] = 0.2
+    write_wav(wav, audio, 44100)
+    (render / f"{name}.labels.json").write_text(
+        json.dumps(
+            {
+                "text": "朝だ",
+                "duration_sec": 0.5,
+                "labels": [{"phoneme": "な", "note": 60, "start_sec": 0.0, "duration_sec": 0.2}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return wav
+
+
 class GeneratedSourceTest(unittest.TestCase):
-    def test_singing_eval_does_not_score_the_tsukuyomi_render(self):
+    def test_singing_eval_without_checkpoints_does_not_score_the_render(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            render = root / "commercial" / "renders"
-            render.mkdir(parents=True)
-            wav = render / "score.wav"
-            write_wav(wav, np.zeros(44100, dtype=np.float32), 44100)
-            (render / "score.labels.json").write_text(
-                json.dumps({"labels": [{"phoneme": "な", "note": 60, "start_sec": 0.0, "duration_sec": 0.5}]}),
-                encoding="utf-8",
-            )
-            report = evaluate_stage(root, 4, dry_run=False)
+            _write_reference(root)
+            report = evaluate_stage(root, 4, dry_run=False, transcribe=lambda wav: "朝だ")
         self.assertFalse(report["passed"])
-        self.assertNotEqual(report.get("source_kind"), "tsukuyomi-render")
-        self.assertIn("generated", report.get("reason", "") + report.get("source_kind", ""))
+        self.assertIn("生成", report["reason"])
+
+    def test_singing_eval_refuses_too_few_phrases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_reference(root)
+            for name in ("acoustic/acoustic.pt", "vocoder/vocoder.pt"):
+                path = root / "train" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
+            report = evaluate_stage(root, 3, dry_run=False, transcribe=lambda wav: "朝だ")
+        self.assertFalse(report["passed"])
+        self.assertIn("50", report["reason"])
 
     def test_singing_eval_scores_the_model_wav_when_checkpoints_exist(self):
         import torch
@@ -53,43 +97,30 @@ class GeneratedSourceTest(unittest.TestCase):
         from pipeline.diffusion import ShallowDiffusionAcoustic
         from pipeline.vocoder import BigVGANBase44k
 
+        heard = []
+
+        def transcribe(wav):
+            heard.append(wav)
+            return "朝だ"
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            render = root / "commercial" / "renders"
-            render.mkdir(parents=True)
-            wav = render / "score.wav"
-            audio = np.zeros(22050, dtype=np.float32)
-            audio[::200] = 0.2
-            write_wav(wav, audio, 44100)
-            (render / "score.labels.json").write_text(
-                json.dumps(
-                    {
-                        "labels": [
-                            {
-                                "phoneme": "な",
-                                "note": 60,
-                                "start_sec": 0.0,
-                                "duration_sec": 0.2,
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            acoustic = root / "production" / "acoustic" / "acoustic.pt"
-            vocoder = root / "production" / "vocoder" / "vocoder.pt"
+            reference = _write_reference(root)
+            acoustic = root / "train-dry" / "acoustic" / "acoustic.pt"
+            vocoder = root / "train-dry" / "vocoder" / "vocoder.pt"
             acoustic.parent.mkdir(parents=True)
             vocoder.parent.mkdir(parents=True)
             torch.save({"model": ShallowDiffusionAcoustic().state_dict()}, acoustic)
             torch.save({"generator": BigVGANBase44k().state_dict()}, vocoder)
-            report = evaluate_stage(root, 3, dry_run=False)
-            generated = root / "production" / "eval" / "stage3" / "generated.wav"
+            report = evaluate_stage(root, 3, dry_run=True, transcribe=transcribe)
+            generated = root / "train-dry" / "eval" / "stage3" / "generated" / reference.name
             self.assertTrue(generated.exists())
         self.assertEqual(report["source_kind"], "generated")
-        self.assertTrue(str(report.get("generated", "")).endswith("generated.wav"))
-        self.assertNotEqual(report.get("generated"), str(wav))
-        if "reference_kind" in report:
-            self.assertEqual(report["reference_kind"], "tsukuyomi-render")
+        self.assertEqual(report["reference_kind"], "tsukuyomi-render")
+        self.assertEqual(report["phrases"], 1)
+        self.assertFalse(report["passed"])
+        self.assertIn(generated, heard)
+        self.assertIn(reference, heard)
 
     def test_rhythm_eval_uses_audio_from_the_pattern_model(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,3 +128,22 @@ class GeneratedSourceTest(unittest.TestCase):
             report = evaluate_stage(root, 1, dry_run=False)
         self.assertFalse(report["passed"])
         self.assertNotEqual(report.get("source_kind"), "fixed-click")
+
+    def test_constant_patterns_do_not_pass(self):
+        from pipeline.stage_eval import degenerate_grid
+
+        self.assertIsNotNone(degenerate_grid(np.ones((128, 3))))
+        self.assertIsNotNone(degenerate_grid(np.zeros((128, 3))))
+        alternating = np.zeros((128, 3))
+        alternating[::4, 0] = 1
+        self.assertIsNone(degenerate_grid(alternating))
+
+    def test_stage_five_does_not_borrow_stage_one_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage1 = root / "train" / "stage1" / "stage1.pt"
+            stage1.parent.mkdir(parents=True)
+            stage1.write_bytes(b"")
+            report = evaluate_stage(root, 5, dry_run=False)
+        self.assertFalse(report["passed"])
+        self.assertIn("チェックポイントが無く", report["reason"])

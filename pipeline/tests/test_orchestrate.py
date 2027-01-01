@@ -7,29 +7,12 @@ from pathlib import Path
 
 from pipeline.cost import RATE_USD_PER_HOUR, billed_usd
 from pipeline.orchestrate import decide_after_chunk, run_outer
-from pipeline.production import load_ledger, record_chunk
 
 
 class BilledCostTest(unittest.TestCase):
     def test_wall_clock_is_the_billed_cost(self):
-        self.assertAlmostEqual(billed_usd(3600.0), RATE_USD_PER_HOUR)
-        self.assertAlmostEqual(billed_usd(7.02), 7.02 / 3600.0 * RATE_USD_PER_HOUR)
-
-    def test_ledger_keeps_each_chunk_wall_clock(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "ledger.json"
-            record_chunk(
-                path,
-                stage=1,
-                steps_done=100,
-                sec_per_step=0.07,
-                spent_usd=billed_usd(7.02),
-                wall_sec=7.02,
-                billed=billed_usd(7.02),
-            )
-            ledger = load_ledger(path)
-        self.assertEqual(ledger["chunks"][0]["gpu_wall_sec"], 7.02)
-        self.assertAlmostEqual(ledger["spent_usd"], billed_usd(7.02))
+        self.assertAlmostEqual(billed_usd(3600.0, RATE_USD_PER_HOUR), RATE_USD_PER_HOUR)
+        self.assertAlmostEqual(billed_usd(7.02, 2.0), 7.02 / 3600.0 * 2.0)
 
 
 class OuterLoopTest(unittest.TestCase):

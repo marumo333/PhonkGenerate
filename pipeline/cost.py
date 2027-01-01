@@ -42,7 +42,7 @@ def allow_step(completed_steps: int, sec_per_step: float, cap: float = CAP_USD) 
     return not would_exceed(completed_steps + 1, sec_per_step, cap)
 
 
-def billed_usd(wall_sec: float, rate: float = RATE_USD_PER_HOUR) -> float:
+def billed_usd(wall_sec: float, rate: float) -> float:
     """コンテナの起動から縮小までの秒を、時間単価で費用にする。"""
     if wall_sec < 0:
         raise ValueError("壁時計の秒は 0 以上")

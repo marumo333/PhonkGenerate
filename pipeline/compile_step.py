@@ -26,6 +26,16 @@ def clone_tree(value):
     return value
 
 
+def compile_parts(model, phase: str) -> None:
+    """音響モデルは損失が draft_mel と denoise を直接呼ぶので、下の層を個別にコンパイルする。
+
+    全体を torch.compile すると forward 以外は元のモデルへ渡り、効かない。
+    Module.compile は重みの名前を変えないので、チェックポイントはそのまま読める。
+    """
+    target = model.draft if phase == "draft" else model.denoiser
+    target.compile(mode=COMPILE_MODE)
+
+
 def maybe_compile(module, *, enabled: bool):
     if not enabled:
         return module

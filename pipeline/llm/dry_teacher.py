@@ -35,12 +35,19 @@ def prepare_teacher_dry(
     train_limit: int = DRY_TRAIN_LIMIT,
     seed: int = 20270102,
 ) -> dict:
-    manifest = ingest_teacher(root, plans_path=plans_path, teacher_dir=teacher_dir, seed=seed)
+    manifest = ingest_teacher(
+        root,
+        plans_path=plans_path,
+        teacher_dir=teacher_dir,
+        seed=seed,
+        train_name="train-dry.jsonl",
+        manifest_name="manifest-dry.json",
+    )
     ingest_rejected = _read_json(root / "llm" / "ingest-reject.json")
     filter_rejected = _read_json(root / "llm" / "reject-log.json")
     train_all = [
         json.loads(line)
-        for line in (root / "llm" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (root / "llm" / "train-dry.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     held = eval_prompts()
@@ -56,11 +63,11 @@ def prepare_teacher_dry(
     small = train_all[: max(0, train_limit)]
     out = root / "llm"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "train-all.jsonl").write_text(
+    (out / "train-dry-all.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train_all),
         encoding="utf-8",
     )
-    (out / "train.jsonl").write_text(
+    (out / "train-dry.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in small),
         encoding="utf-8",
     )

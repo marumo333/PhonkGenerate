@@ -14,9 +14,10 @@ from pipeline.accel import autocast_bf16, enable_cuda_math, make_adamw
 from pipeline.acoustic_phases import diffusion_only_loss, draft_loss, freeze_draft
 from pipeline.bench import ACOUSTIC_BATCH, ACOUSTIC_FRAMES, ACOUSTIC_PHONEMES, VOCODER_BATCH, _sync
 from pipeline.compile_cache import enable_compile_cache
-from pipeline.compile_step import COMPILE_MODE, mark_step_begin, maybe_compile
+from pipeline.compile_step import COMPILE_MODE, compile_parts, mark_step_begin, maybe_compile
 from pipeline.cost import GPU_MEMORY_GIB, gpu_hour_rate, pick_gpu
 from pipeline.diffusion import ShallowDiffusionAcoustic
+from pipeline.fsio import atomic_write_json
 from pipeline.gpu_config import save_gpu_choice
 from pipeline.vocoder import BigVGANBase44k, MultiPeriodDiscriminator
 
@@ -62,6 +63,15 @@ def _compile_model(model, gpu_name: str, label: str, device: str):
     compiled = maybe_compile(model, enabled=True)
     progress(gpu_name, f"{label} のコンパイル準備 {time.perf_counter() - began:.1f} 秒")
     return compiled
+
+
+def _compile_acoustic(model, gpu_name: str, phase: str, device: str):
+    """本番と同じく、損失が直接呼ぶ下の層をコンパイルする。"""
+    if device != "cuda":
+        return model
+    progress(gpu_name, f"{phase} のコンパイル開始")
+    compile_parts(model, phase)
+    return model
 
 
 def _time_loss(model, optimizer, device: str, loss_fn, batch, *, gpu_name: str, label: str) -> dict:
@@ -160,10 +170,8 @@ def run_vocoder_steps(device: str, *, steps: int, compile_mode: str, batch: int,
 
 def run_acoustic_steps(device: str, *, steps: int, compile_mode: str, batch: int, frames: int, phonemes: int) -> dict:
     model = ShallowDiffusionAcoustic().to(device)
-    try:
-        model_run = maybe_compile(model, enabled=True)
-    except Exception:
-        model_run = model
+    compile_parts(model, "draft")
+    model_run = model
     optimizer = make_adamw(model.parameters(), lr=1e-4, fused=device == "cuda")
     ph = torch.randint(1, 20, (batch, phonemes), device=device)
     pitch = torch.randint(40, 60, (batch, phonemes), device=device)
@@ -233,13 +241,13 @@ def bench_one_gpu(gpu_name: str, root=None) -> dict:
     batch = _fixed_acoustic_batch(device)
     progress(gpu_name, "下書きモデルを作る")
     draft_model = ShallowDiffusionAcoustic().to(device)
-    draft_model = _compile_model(draft_model, gpu_name, "draft", device)
+    draft_model = _compile_acoustic(draft_model, gpu_name, "draft", device)
     draft_opt = make_adamw(draft_model.parameters(), lr=1e-4, fused=device == "cuda")
     draft = _time_loss(draft_model, draft_opt, device, draft_loss, batch, gpu_name=gpu_name, label="draft")
     progress(gpu_name, "拡散モデルを作る")
     diff_model = ShallowDiffusionAcoustic().to(device)
     freeze_draft(diff_model)
-    diff_model = _compile_model(diff_model, gpu_name, "diffusion", device)
+    diff_model = _compile_acoustic(diff_model, gpu_name, "diffusion", device)
     diff_opt = make_adamw((p for p in diff_model.parameters() if p.requires_grad), lr=1e-4, fused=device == "cuda")
     diffusion = _time_loss(diff_model, diff_opt, device, diffusion_only_loss, batch, gpu_name=gpu_name, label="diffusion")
     vocoder = _time_vocoder(device, gpu_name=gpu_name)
@@ -288,11 +296,7 @@ def write_gpu_bench(root, rows: list[dict]) -> dict:
         "formula": "steps * sec_per_step / 3600 * (gpu_usd_per_sec + cpu + memory) * 3600",
         "note": "コンパイルキャッシュは GPU の計算能力ごと。A100 は sm80、L40S は sm89、A10 は sm86、H100 は sm90。",
     }
-    dest = root / "production" / "bench-gpus.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    import json
-
-    dest.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(root / "production" / "bench-gpus.json", report)
     if chosen is not None:
         save_gpu_choice(root, chosen["gpu"], {"source": "bench-gpus", "usd": chosen})
     return report

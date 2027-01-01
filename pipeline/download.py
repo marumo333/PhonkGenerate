@@ -15,7 +15,8 @@ from pipeline.freesound import (
     preview_to_wav,
     preview_url,
 )
-from pipeline.manifest import load_manifest, save_manifest, sha256_file, upsert
+from pipeline.fsio import atomic_path, atomic_write_bytes, atomic_write_text
+from pipeline.manifest import load_manifest, recorded_sha256, save_manifest, sha256_file, upsert
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assign_split
 from pipeline.sources import (
     BLOCKED_SOURCES,
@@ -31,6 +32,18 @@ from pipeline.synth_loops import write_stage1_loops
 from pipeline.tempo import accept_tempo_label, read_ac_tempo
 
 
+# 検索で調べる Freesound の音の上限。商用の上限に届かなくても、ここで止める。
+FREESOUND_SCAN_CAP = FREESOUND_LOOP_CAP * 4
+
+
+def noncommercial_root_for(root: Path, noncommercial_root: Path | None = None) -> Path:
+    """非商用の置き場。指定が無ければ、商用の置き場の隣に別のディレクトリを作る。"""
+    if noncommercial_root is not None:
+        return Path(noncommercial_root)
+    resolved = Path(root).resolve()
+    return resolved.with_name(resolved.name + "-noncommercial")
+
+
 def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -39,12 +52,12 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
             raise ValueError(f"ハッシュが違う: {dest}")
         return digest
     request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        dest.write_bytes(response.read())
-    digest = sha256_file(dest)
-    if expected_sha256 and digest != expected_sha256:
-        dest.unlink()
-        raise ValueError(f"取得したファイルのハッシュが違う: {url}")
+    with atomic_path(dest) as part:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            part.write_bytes(response.read())
+        digest = sha256_file(part)
+        if expected_sha256 and digest != expected_sha256:
+            raise ValueError(f"取得したファイルのハッシュが違う: {url}")
     return digest
 
 
@@ -72,14 +85,21 @@ def duration_seconds(path: Path) -> float | None:
         return None
 
 
-def download_stage1(root: Path) -> dict:
-    """段階 1 で自動取得できる CC0 を commercial 側へ置く。取れないものは理由を残す。"""
+def download_stage1(root: Path, noncommercial_root: Path | None = None) -> dict:
+    """段階 1 で自動取得できる CC0 を commercial 側へ置く。取れないものは理由を残す。
+
+    非商用に限る音は、noncommercial_root とその台帳にだけ置く。
+    """
     manifest_path = root / "manifest.json"
     manifest = load_manifest(manifest_path)
+    nc_root = noncommercial_root_for(root, noncommercial_root)
+    nc_manifest_path = nc_root / "manifest.json"
+    nc_manifest = load_manifest(nc_manifest_path)
     raw = root / "commercial" / "raw"
     for track in FMA_TRACKS:
         dest = raw / f"{track['id']}.mp3"
-        digest = fetch(track["url"], dest)
+        # 前に取得したハッシュと違えば使わない。
+        digest = fetch(track["url"], dest, recorded_sha256(manifest, track["id"]))
         upsert(
             manifest,
             {
@@ -101,7 +121,9 @@ def download_stage1(root: Path) -> dict:
         path = root / item["path"]
         item["sha256"] = sha256_file(path)
         upsert(manifest, item)
-    _download_freesound(root, manifest)
+    _download_freesound(root, manifest, nc_root, nc_manifest)
+    if nc_manifest["items"]:
+        save_manifest(nc_manifest_path, nc_manifest)
     for blocked in BLOCKED_SOURCES:
         upsert(
             manifest,
@@ -133,10 +155,17 @@ def _label_fields(meta: dict, duration_sec: float | None) -> dict:
     return label
 
 
-def _ingest_freesound(root: Path, manifest: dict, meta: dict, *, item_id: str, source_url: str) -> str | None:
-    """1 件を台帳へ入れる。商用に入れたら commercial、それ以外は None。"""
-    raw = root / "commercial" / "raw"
-    noncommercial_raw = root / "noncommercial" / "raw"
+def _ingest_freesound(
+    root: Path,
+    manifest: dict,
+    meta: dict,
+    *,
+    item_id: str,
+    source_url: str,
+    nc_root: Path,
+    nc_manifest: dict,
+) -> str | None:
+    """1 件を台帳へ入れる。音を置いた側の区分を返し、取らなければ None。"""
     mapped = license_id(str(meta.get("license", "")))
     preference = meta.get("gen_ai_preference")
     decision, reason = decide_gen_ai(preference if isinstance(preference, str) else None)
@@ -164,7 +193,14 @@ def _ingest_freesound(root: Path, manifest: dict, meta: dict, *, item_id: str, s
         )
         return None
     split = COMMERCIAL if decision == "commercial" else NONCOMMERCIAL
-    dest_dir = raw if split == COMMERCIAL else noncommercial_raw
+    if split == COMMERCIAL:
+        base, target = root, manifest
+        dest_dir = root / "commercial" / "raw"
+    else:
+        base, target = nc_root, nc_manifest
+        dest_dir = nc_root / "raw"
+        # 前の版が商用の台帳に残した行は消す。
+        manifest["items"] = [item for item in manifest.get("items", []) if item.get("id") != item_id]
     preview = dest_dir / f"{item_id}.mp3"
     dest = dest_dir / f"{item_id}.wav"
     if not dest.exists():
@@ -172,13 +208,17 @@ def _ingest_freesound(root: Path, manifest: dict, meta: dict, *, item_id: str, s
             download_preview(preview_url(meta), preview)
         preview_to_wav(preview, dest)
     duration = duration_seconds(dest)
+    digest = sha256_file(dest)
+    previous = recorded_sha256(target, item_id)
+    if previous and previous != digest:
+        raise ValueError(f"前に取得した内容と違う: {item_id}")
     upsert(
-        manifest,
+        target,
         {
             **recorded,
             "license": "CC0-1.0",
-            "sha256": sha256_file(dest),
-            "path": str(dest.relative_to(root)),
+            "sha256": digest,
+            "path": str(dest.relative_to(base)),
             "split": split,
             "status": "downloaded",
             "quality": "preview-hq-mp3",
@@ -191,11 +231,11 @@ def _ingest_freesound(root: Path, manifest: dict, meta: dict, *, item_id: str, s
     return split
 
 
-def _search_stage1_sounds(client: FreesoundClient, seen: set[int], cap: int) -> list[dict]:
-    found = []
+def _search_stage1_sounds(client: FreesoundClient, seen: set[int], scan_cap: int):
+    """まだ見ていない音を順に返す。呼び出し側が足りた時点で止める。"""
     for query in STAGE1_QUERIES:
         page = 1
-        while len(seen) + len(found) < cap:
+        while len(seen) < scan_cap:
             batch, nxt = client.search_cc0_page(query, page_size=150, page=page, loop_filter=True)
             if not batch:
                 break
@@ -203,19 +243,16 @@ def _search_stage1_sounds(client: FreesoundClient, seen: set[int], cap: int) -> 
                 sound_id = int(sound["id"])
                 if sound_id in seen:
                     continue
+                if len(seen) >= scan_cap:
+                    return
                 seen.add(sound_id)
-                found.append(sound)
-                if len(seen) >= cap:
-                    break
-            if not nxt or len(seen) >= cap:
+                yield sound
+            if not nxt:
                 break
             page += 1
-        if len(seen) >= cap:
-            break
-    return found
 
 
-def _download_freesound(root: Path, manifest: dict) -> None:
+def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: dict) -> None:
     """鍵があるときだけ、CC0 かつ生成 AI の設定が許す音を取る。原音は OAuth2 が要るのでプレビューを取る。"""
     key = api_key()
     if key is None:
@@ -248,11 +285,13 @@ def _download_freesound(root: Path, manifest: dict) -> None:
             meta,
             item_id=sound["id"],
             source_url=sound["url"],
+            nc_root=nc_root,
+            nc_manifest=nc_manifest,
         )
         if split == COMMERCIAL:
             commercial_count += 1
     client = FreesoundClient()
-    for meta in _search_stage1_sounds(client, seen, FREESOUND_LOOP_CAP):
+    for meta in _search_stage1_sounds(client, seen, FREESOUND_SCAN_CAP):
         if commercial_count >= FREESOUND_LOOP_CAP:
             break
         sound_id = int(meta["id"])
@@ -263,6 +302,8 @@ def _download_freesound(root: Path, manifest: dict) -> None:
             meta,
             item_id=f"freesound-{sound_id}",
             source_url=f"https://freesound.org/people/{username}/sounds/{sound_id}/",
+            nc_root=nc_root,
+            nc_manifest=nc_manifest,
         )
         if split == COMMERCIAL:
             commercial_count += 1
@@ -274,7 +315,7 @@ def download_lem_metadata(root: Path) -> dict:
     manifest = load_manifest(manifest_path)
     for meta in LEM_META:
         dest = root / "commercial" / "lem" / Path(meta["url"]).name
-        digest = fetch(meta["url"], dest)
+        digest = fetch(meta["url"], dest, recorded_sha256(manifest, meta["id"]))
         upsert(
             manifest,
             {
@@ -293,7 +334,10 @@ def download_lem_metadata(root: Path) -> dict:
 
 
 def download_pdmx_archive(root: Path) -> dict:
-    """PDMX のミラー書庫を取る。約 1.6GB。展開と振り分けは preprocess 側。"""
+    """PDMX のミラー書庫を取る。約 1.6GB。展開と振り分けは preprocess 側。
+
+    書庫には J-POP 候補も入るので、root には非商用の置き場を渡す。
+    """
     manifest_path = root / "manifest.json"
     manifest = load_manifest(manifest_path)
     dest = root / "archives" / "PDMX.tar.gz"
@@ -329,19 +373,13 @@ def download_tsukuyomi(root: Path) -> dict:
     if not marker.exists():
         dest.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as zipped:
-            for info in zipped.infolist():
-                name = info.filename
-                try:
-                    name = name.encode("cp437").decode("cp932")
-                except UnicodeError:
-                    pass
-                target = dest / name
-                if name.endswith("/"):
+            entries = zip_targets(zipped, dest)
+            for info, target in entries:
+                if info.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(zipped.read(info))
-        marker.write_text(digest + "\n", encoding="utf-8")
+                atomic_write_bytes(target, zipped.read(info))
+        atomic_write_text(marker, digest + "\n")
     upsert(
         manifest,
         {
@@ -361,6 +399,25 @@ def download_tsukuyomi(root: Path) -> dict:
     )
     save_manifest(manifest_path, manifest)
     return manifest
+
+
+def zip_targets(zipped, dest: Path) -> list[tuple]:
+    """展開先を先にすべて確かめる。dest の外を指す項目があれば、何も書かない。"""
+    base = dest.resolve()
+    entries = []
+    for info in zipped.infolist():
+        name = info.filename
+        try:
+            name = name.encode("cp437").decode("cp932")
+        except UnicodeError:
+            pass
+        target = (base / name).resolve()
+        if target == base:
+            continue
+        if not target.is_relative_to(base):
+            raise ValueError(f"zip の中に、展開先の外を指す項目がある: {name}")
+        entries.append((info, target))
+    return entries
 
 
 def tsukuyomi_voicebank(root: Path) -> Path:

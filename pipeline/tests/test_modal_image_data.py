@@ -16,6 +16,7 @@ RUNTIME_DATA_FILES = (
     "pipeline/llm/testset_extra70.json",
     "pipeline/llm/ng_words.json",
     "pipeline/llm/blocklist_ngrams.json",
+    "pipeline/eval_phrases.json",
 )
 
 

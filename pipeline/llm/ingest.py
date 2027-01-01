@@ -70,7 +70,15 @@ def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[
     return pairs, rejected
 
 
-def ingest_teacher(root: Path, *, plans_path: Path, teacher_dir: Path, seed: int = 20270102) -> dict:
+def ingest_teacher(
+    root: Path,
+    *,
+    plans_path: Path,
+    teacher_dir: Path,
+    seed: int = 20270102,
+    train_name: str = "train.jsonl",
+    manifest_name: str = "manifest.json",
+) -> dict:
     plans = load_plans(plans_path)
     records = []
     for path in sorted(teacher_dir.glob("*.jsonl")):
@@ -83,7 +91,7 @@ def ingest_teacher(root: Path, *, plans_path: Path, teacher_dir: Path, seed: int
     train = [row for row in kept if row["request"] not in held]
     out = root / "llm"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "train.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train), encoding="utf-8")
+    (out / train_name).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train), encoding="utf-8")
     (out / "eval.json").write_text(json.dumps(load_eval_items(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     manifest = {
         "teacher": {
@@ -100,6 +108,6 @@ def ingest_teacher(root: Path, *, plans_path: Path, teacher_dir: Path, seed: int
         "eval_disjoint": all(row["request"] not in held for row in train),
         "modal_teacher_default": False,
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out / manifest_name).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "ingest-reject.json").write_text(json.dumps(rejected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest

@@ -46,10 +46,12 @@ modal run --detach pipeline/modal_app.py --action llm-train-ab
 modal run --detach pipeline/modal_app.py --action llm-eval
 ```
 
-`llm-dry` は最初に、同じ像で候補 A/B のトークナイザを読み、日本語の一文を符号化する。`--teacher-dir` が無いときは 20 プラン、依頼 2 つずつの仮データ。`--teacher-dir` があるときは教師 JSONL を上げ、検査の通過と却下の件数と理由を出し、通過した対から小さな学習分割を作る。評価 100 件は学習に入れない。そのあと候補ごとに LoRA 10 ステップ、評価 10 件。請求は `/data/production/llm-ledger.json` に書き、投影が 12 ドルに達したら次を始めない。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
+`llm-dry` は最初に、同じ像で候補 A/B のトークナイザを読み、日本語の一文を符号化する。`--teacher-dir` が無いときは 20 プラン、依頼 2 つずつの仮データ。`--teacher-dir` があるときは教師 JSONL を上げ、検査の通過と却下の件数と理由を出し、通過した対から小さな学習分割を作る。評価 100 件は学習に入れない。そのあと A と B に LoRA 10 ステップ、A、B、C の評価を GPU で 10 件ずつ。乾式の分割は `train-dry.jsonl` に書き、本番の `train.jsonl` は上書きしない。請求は `/data/production/llm-ledger.json` に書く。遠隔呼び出しの前に制限時間いっぱいの費用を予約し、投影が 12 ドルに達するか 15 ドルを超えるなら始めない。`llm-gen`、`llm-ingest`、`llm-train-ab`、`llm-eval` も同じ台帳を通る。`llm-gen` はプランの書き出しで、LLM-jp の生成はしない。本番の学習は、利用者が開始するまで走らせない。
 
 トークナイザは `use_fast=True` で読む。llm-jp は Hub の `tokenizer.json` を使う。Sarashina は `tokenizer.model` しか無いので、一度だけ速い `tokenizer.json` に変換して Volume に置く。`sentencepiece` は 0.2.2、`protobuf` は 6.33.5。0.2.3 は protobuf 7 の gencode で、Modal の実行時 protobuf 6 と合わない。
 
 Modal の像は `add_local_python_source("pipeline")` で `.py` だけを載せる。実行時に読む `pipeline/song_plan_schema.json`、`pipeline/llm/testset_box30.json`、`pipeline/llm/testset_extra70.json`、`pipeline/llm/ng_words.json`、`pipeline/llm/blocklist_ngrams.json` は `add_local_file` で `/root/pipeline/...` に載せる。Lean の証明は手元の検査で使い、コンテナは読まない。
 
-Mac では `scripts/mac_mlx_eval.sh`。
+本番の学習は A と B を LoRA で 800 ステップ回す。同じプランの依頼は、学習と検証のどちらか一方に入れる。検証の損失が 4 回続けて下がらなければ止め、最良の重みを残す。C は学習せず、学習データの 3 対を例として前に置いて生成する。評価は 3 つとも、モデルが生成した JSON を採点する。
+
+Mac では `scripts/mac_mlx_eval.sh`。4bit に変換したモデルを `pipeline/llm/mac_eval.py` で 100 件評価する。

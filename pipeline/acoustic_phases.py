@@ -8,7 +8,9 @@ from pipeline.diffusion import DIFFUSION_STEPS, ShallowDiffusionAcoustic
 
 DRAFT_STEP_BUDGET = 100_000
 DIFFUSION_STEP_BUDGET = 400_000
-PLATEAU_WINDOW = 50
+# 頭打ちは数千ステップの窓で見る。最低ステップより前には打ち切らない。
+PLATEAU_WINDOW = 2000
+PLATEAU_MIN_STEPS = 20_000
 PLATEAU_REL = 0.01
 
 
@@ -61,8 +63,16 @@ def diffusion_only_loss(model: ShallowDiffusionAcoustic, batch) -> torch.Tensor:
     return F.mse_loss(pred_noise, noise)
 
 
-def loss_plateau(losses: list[float], *, window: int = PLATEAU_WINDOW, rel: float = PLATEAU_REL) -> bool:
-    if len(losses) < window * 2:
+def loss_plateau(
+    losses: list[float],
+    *,
+    step: int,
+    window: int = PLATEAU_WINDOW,
+    min_steps: int = PLATEAU_MIN_STEPS,
+    rel: float = PLATEAU_REL,
+) -> bool:
+    """step は下書き全体で数えたステップ数。"""
+    if step < min_steps or len(losses) < window * 2:
         return False
     previous = sum(losses[-2 * window : -window]) / window
     latest = sum(losses[-window:]) / window

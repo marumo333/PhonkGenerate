@@ -19,7 +19,7 @@ class TokenizerPinTest(unittest.TestCase):
         text = (ROOT / "pipeline" / "llm" / "tokenizer.py").read_text(encoding="utf-8")
         self.assertIn("use_fast=True", text)
         self.assertIn("tokenizer.json", text)
-        self.assertIn("convert", text)
+        self.assertIn("save_pretrained", text)
         self.assertIn("llm-jp/llm-jp-3-980m-instruct3", text)
         self.assertIn("sbintuitions/sarashina2.2-0.5b-instruct-v0.1", text)
 

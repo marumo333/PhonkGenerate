@@ -47,7 +47,17 @@ def build_pairs(plan_count: int, requests_each: int, *, seed: int = 0) -> list[d
     return rows
 
 
-def write_dataset(root: Path, *, plan_count: int, requests_each: int, seed: int, teacher: str = "dry-fixture") -> dict:
+def write_dataset(
+    root: Path,
+    *,
+    plan_count: int,
+    requests_each: int,
+    seed: int,
+    teacher: str = "dry-fixture",
+    train_name: str = "train-dry.jsonl",
+    manifest_name: str = "manifest-dry.json",
+) -> dict:
+    """乾式の仮データを書く。本番の学習が読む train.jsonl は上書きしない。"""
     raw = build_pairs(plan_count, requests_each, seed=seed)
     kept, rejected = filter_rows(raw, root / "llm" / "reject-log.json")
     held = eval_prompts()
@@ -57,7 +67,7 @@ def write_dataset(root: Path, *, plan_count: int, requests_each: int, seed: int,
         raise RuntimeError("評価の依頼が学習に入った")
     out = root / "llm"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "train.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train), encoding="utf-8")
+    (out / train_name).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in train), encoding="utf-8")
     (out / "eval.json").write_text(json.dumps(load_eval_items(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     manifest = {
         "teacher": teacher,
@@ -70,5 +80,5 @@ def write_dataset(root: Path, *, plan_count: int, requests_each: int, seed: int,
         "eval_items": 100,
         "eval_disjoint": True,
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out / manifest_name).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest

@@ -14,11 +14,11 @@ BLOCKED_SUFFIXES = {".wav", ".flac", ".safetensors", ".ckpt", ".gguf"}
 SKIP_DIRS = {".git", "vendor", "out", "__pycache__", "node_modules", "data", ".lake"}
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SECRET_PATTERNS = [
-    ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("aws access key", re.compile(r"AKIA[0-9A-Z]{16}")),
-    ("github token", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
-    ("github pat", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
-    ("slack token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("秘密鍵", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("AWS のアクセスキー", re.compile(r"AKIA[0-9A-Z]{16}")),
+    ("GitHub のトークン", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
+    ("GitHub の個人用トークン", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
+    ("Slack のトークン", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
 ]
 
 
@@ -65,7 +65,7 @@ def check_large_files() -> None:
             continue
         size = path.stat().st_size
         if size > MAX_BYTES:
-            bad.append(f"{path.relative_to(ROOT)} ({size} bytes)")
+            bad.append(f"{path.relative_to(ROOT)} ({size} バイト)")
     if bad:
         fail("大きすぎる音声・モデルファイル:\n  " + "\n  ".join(bad))
     print("大きいファイルは問題なし")

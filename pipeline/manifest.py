@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from pipeline.fsio import atomic_write_json
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -21,8 +23,15 @@ def load_manifest(path: Path) -> dict:
 
 
 def save_manifest(path: Path, manifest: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(path, manifest)
+
+
+def recorded_sha256(manifest: dict, item_id: str) -> str | None:
+    """前に取得したときのハッシュ。無ければ None。"""
+    for item in manifest.get("items", []):
+        if item.get("id") == item_id:
+            return item.get("sha256")
+    return None
 
 
 def upsert(manifest: dict, item: dict) -> None:

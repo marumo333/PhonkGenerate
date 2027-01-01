@@ -11,6 +11,7 @@ from pathlib import Path
 
 from pipeline.cost import CAP_USD, RATE_USD_PER_HOUR, STOP_USD, cost_usd
 from pipeline.curriculum import stage_allowed
+from pipeline.fsio import atomic_write_json
 
 CHUNK_STEPS = 100
 VOCODER_MAX_STEPS = 110_000
@@ -41,49 +42,24 @@ def load_ledger(path: Path) -> dict:
 
 
 def save_ledger(path: Path, ledger: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(path, ledger)
 
 
-def record_chunk(
-    path: Path,
-    *,
-    stage: int,
-    steps_done: int,
-    sec_per_step: float,
-    spent_usd: float,
-    wall_sec: float | None = None,
-    billed: float | None = None,
-) -> dict:
-    ledger = load_ledger(path)
-    ledger["spent_usd"] = spent_usd
-    entry = {
-        "steps_done": steps_done,
-        "sec_per_step": sec_per_step,
-    }
+def load_progress(path: Path) -> dict:
+    """学習の状態。費用は持たない。費用の台帳は外側の CPU だけが書く。"""
+    if not path.exists():
+        return {"stages": {}}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def record_progress(path: Path, *, stage: int, steps_done: int, wall_sec: float | None = None) -> dict:
+    progress = load_progress(path)
+    entry = progress.setdefault("stages", {}).setdefault(str(stage), {})
+    entry["steps_done"] = steps_done
     if wall_sec is not None:
         entry["gpu_wall_sec"] = wall_sec
-    if billed is not None:
-        entry["billed_usd"] = billed
-        ledger["billed_usd"] = float(ledger.get("billed_usd", 0.0)) + billed
-    ledger.setdefault("stages", {})[str(stage)] = entry
-    chunks = ledger.setdefault("chunks", [])
-    chunks.append(
-        {
-            "stage": stage,
-            "steps_done": steps_done,
-            "gpu_wall_sec": wall_sec,
-            "billed_usd": billed,
-            "spent_usd": spent_usd,
-        }
-    )
-    save_ledger(path, ledger)
-    return ledger
-
-
-def resume_step(ledger: dict, stage: int) -> int:
-    entry = ledger.get("stages", {}).get(str(stage), {})
-    return int(entry.get("steps_done", 0))
+    save_ledger(path, progress)
+    return progress
 
 
 def finished_stages(ledger: dict) -> set[int]:

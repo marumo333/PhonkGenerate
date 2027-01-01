@@ -50,13 +50,20 @@ VERSE_LINES = {
 }
 
 
+_KEY_NAME = "(?:" + "|".join(sorted(map(re.escape, [*FLAT_TO_SHARP, *KEYS]), key=len, reverse=True)) + ")"
+_KEY_PATTERNS = (
+    re.compile(rf"キー\s*(?:は|が|:|：)?\s*(?<![A-Za-z])({_KEY_NAME})(?![A-Za-z#♭])"),
+    re.compile(rf"(?<![A-Za-z])({_KEY_NAME})\s*(?:マイナー|メジャー|minor(?![a-z])|major(?![a-z]))"),
+)
+
+
 def normalize_key_token(text: str) -> str | None:
-    for flat, sharp in FLAT_TO_SHARP.items():
-        if flat in text:
-            return sharp
-    match = re.search(r"([A-G]#?)\s*(?:マイナー|メジャー|minor|major)?", text)
-    if match and match.group(1) in KEYS:
-        return match.group(1)
+    """キーの指定だけを拾う。BPM や単語の中の A〜G は拾わない。"""
+    for pattern in _KEY_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            name = match.group(1)
+            return FLAT_TO_SHARP.get(name, name)
     return None
 
 

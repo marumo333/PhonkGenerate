@@ -40,26 +40,14 @@ def load_candidate_tokenizer(model_id: str, *, cache_root: Path | None = None):
     if (cached / "tokenizer.json").is_file():
         return _require_fast(AutoTokenizer.from_pretrained(cached, use_fast=True), model_id)
 
+    # tokenizer.model しか無いモデルは、use_fast=True の読み込みで一度だけ変換される。
     tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=True)
-    if not getattr(tokenizer, "is_fast", False):
-        tokenizer = _convert_slow_once(model_id)
     _require_fast(tokenizer, model_id)
     cached.mkdir(parents=True, exist_ok=True)
     tokenizer.save_pretrained(cached)
     if not (cached / "tokenizer.json").is_file():
         raise RuntimeError(f"{model_id} の tokenizer.json を書けなかった")
     return tokenizer
-
-
-def _convert_slow_once(model_id: str):
-    """tokenizer.json が無いときだけ、遅い tokenizer.model から一度変換する。"""
-    from transformers import AutoTokenizer
-
-    slow = AutoTokenizer.from_pretrained(model_id, use_fast=False)
-    fast = AutoTokenizer.from_pretrained(model_id, use_fast=True)
-    if getattr(fast, "is_fast", False):
-        return fast
-    raise RuntimeError(f"{model_id} を速いトークナイザへ変換できない: {type(slow).__name__}")
 
 
 def check_candidate_tokenizers(cache_root: Path | None = None) -> dict:

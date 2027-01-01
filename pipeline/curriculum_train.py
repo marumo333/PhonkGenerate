@@ -1,6 +1,11 @@
-"""段階ごとの内側の学習。評価はしない。1 回の呼び出しは長い区間にする。"""
+"""段階ごとの内側の学習。評価はしない。1 回の呼び出しは長い区間にする。
+
+費用の台帳は書かない。外側の CPU が、遠隔呼び出しの待ち時間で記録する。
+ここで書くのは、重みと学習の状態だけで、乾式と本番は別の場所に置く。
+"""
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -18,22 +23,21 @@ from pipeline.acoustic_phases import (
     freeze_draft,
     loss_plateau,
     next_acoustic_phase,
-    resume_phase_step,
 )
 from pipeline.compile_cache import enable_compile_cache
-from pipeline.cost import STOP_USD, billed_usd
+from pipeline.cost import STOP_USD
 from pipeline.diffusion import ShallowDiffusionAcoustic
+from pipeline.fsio import atomic_torch_save
 from pipeline.loops import decode_mono, onset_grid
+from pipeline.paths import cost_ledger_path, progress_path, train_dir
 from pipeline.production import (
-    ACOUSTIC_SEC_PER_STEP,
     STRETCH_MINUTES,
-    VOCODER_SEC_PER_STEP,
     load_ledger,
-    record_chunk,
-    resume_step,
+    load_progress,
+    record_progress,
     save_ledger,
 )
-from pipeline.stage1 import train_stage1
+from pipeline.stage1 import checkpoint_step, train_stage1
 from pipeline.train_production import train_vocoder_production
 
 
@@ -43,8 +47,16 @@ def _device() -> str:
 
 def _stretch_deadline(container_started: float, dry_run: bool) -> float:
     if dry_run:
-        return container_started + 3600.0
+        return container_started + 600.0
     return container_started + STRETCH_MINUTES * 60.0
+
+
+def _loop_bpm(path: Path) -> float | None:
+    meta = path.with_suffix(".json")
+    if not meta.exists():
+        return None
+    bpm = json.loads(meta.read_text(encoding="utf-8")).get("bpm")
+    return float(bpm) if bpm else None
 
 
 def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started: float, dry_run: bool = False) -> dict:
@@ -58,14 +70,12 @@ def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started
         raise ValueError("パターンの段階ではない")
     if not audio:
         raise RuntimeError(f"段階 {stage} の音声が無い")
-    grids = np.stack([onset_grid(decode_mono(path)) for path in audio])
-    out = root / "production" / f"stage{stage}"
+    grids = np.stack([onset_grid(decode_mono(path), bpm=_loop_bpm(path)) for path in audio])
+    out = train_dir(root, dry_run=dry_run) / f"stage{stage}"
     checkpoint = out / "pattern.pt"
-    ledger = load_ledger(root / "production" / "ledger.json")
-    start = resume_step(ledger, stage)
+    start = checkpoint_step(checkpoint)
     deadline = _stretch_deadline(container_started, dry_run)
     ran_total = 0
-    report = {"steps_ran": 0}
     while True:
         report = train_stage1(
             audio,
@@ -84,30 +94,43 @@ def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started
         if dry_run or time.time() >= deadline:
             break
     wall = time.time() - container_started
-    billed = billed_usd(wall)
-    spent = float(ledger.get("spent_usd", 0.0)) + billed
-    record_chunk(
-        root / "production" / "ledger.json",
-        stage=stage,
-        steps_done=start + ran_total,
-        sec_per_step=wall / max(1, ran_total),
-        spent_usd=spent,
-        wall_sec=wall,
-        billed=billed,
-    )
+    record_progress(progress_path(root, dry_run=dry_run), stage=stage, steps_done=start + ran_total, wall_sec=wall)
     return {
         "stage": stage,
         "steps_ran": ran_total,
+        "steps_done": start + ran_total,
         "gpu_wall_sec": wall,
-        "billed_usd": billed,
         "scores": len(paths) if stage == 2 else 0,
         "stretch": True,
     }
 
 
 def _save_acoustic(path: Path, model, optimizer, step: int, phase: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step, "phase": phase}, path)
+    atomic_torch_save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step, "phase": phase}, path)
+
+
+def prepare_phase(model: ShallowDiffusionAcoustic, out: Path, phase: str, device: str):
+    """段階の重みを読み、最適化器と開始ステップを返す。
+
+    拡散の重みがまだ無いときは、下書きの重みを必ず読む。無ければ止める。
+    """
+    ckpt = out / ("draft.pt" if phase == "draft" else "diffusion.pt")
+    payload = torch.load(ckpt, map_location=device, weights_only=True) if ckpt.exists() else None
+    if payload is not None:
+        model.load_state_dict(payload["model"])
+    elif phase == "diffusion":
+        draft = out / "draft.pt"
+        if not draft.exists():
+            raise RuntimeError("下書きの重みが無いので、拡散の学習を始めない")
+        model.load_state_dict(torch.load(draft, map_location=device, weights_only=True)["model"])
+    if phase == "diffusion":
+        freeze_draft(model)
+    optimizer = make_adamw((p for p in model.parameters() if p.requires_grad), lr=1e-4, fused=device == "cuda")
+    start = 0
+    if payload is not None:
+        optimizer.load_state_dict(payload["optimizer"])
+        start = int(payload["step"])
+    return ckpt, optimizer, start
 
 
 def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, container_started: float) -> dict:
@@ -119,14 +142,14 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
     enable_cuda_math()
     frames = 32 if dry_run else 689
     batch_size = 2 if dry_run else 48
-    ledger_path = root / "production" / "ledger.json"
-    ledger = load_ledger(ledger_path)
-    spent_before = float(ledger.get("spent_usd", 0.0))
-    if spent_before >= STOP_USD:
+    spent = float(load_ledger(cost_ledger_path(root)).get("spent_usd", 0.0))
+    if spent >= STOP_USD:
         raise RuntimeError("80 ドルの投影停止を超えるので、音響の区間を始めない")
-    acoustic_state = ledger.setdefault("acoustic", {"phase": "draft", "draft_steps": 0, "diffusion_steps": 0, "draft_done": False})
+    state_path = progress_path(root, dry_run=dry_run)
+    progress = load_progress(state_path)
+    acoustic_state = progress.get("acoustic") or {"phase": "draft", "draft_steps": 0, "diffusion_steps": 0, "draft_done": False}
     model = ShallowDiffusionAcoustic().to(device)
-    out = root / "production" / "acoustic"
+    out = train_dir(root, dry_run=dry_run) / "acoustic"
     combined = out / "acoustic.pt"
     deadline = _stretch_deadline(container_started, dry_run)
     loader = DataLoader(
@@ -143,51 +166,31 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
     phase_reports = []
     while time.time() < deadline:
         phase = next_acoustic_phase(acoustic_state)
-        if phase == "diffusion" and not acoustic_state.get("draft_done"):
-            raise RuntimeError("下書きが終わるまで拡散は始めない")
         if phase == "draft":
-            budget = 2 if dry_run else DRAFT_STEP_BUDGET
+            budget = 1 if dry_run else DRAFT_STEP_BUDGET
             loss_fn = draft_loss
-            ckpt = out / "draft.pt"
         else:
-            freeze_draft(model)
-            budget = 2 if dry_run else DIFFUSION_STEP_BUDGET
+            budget = 1 if dry_run else DIFFUSION_STEP_BUDGET
             loss_fn = diffusion_only_loss
-            ckpt = out / "diffusion.pt"
-        start = resume_phase_step({"acoustic": acoustic_state}, phase)
-        if start >= budget and phase == "draft":
+        ckpt, optimizer, start = prepare_phase(model, out, phase, device)
+        if start >= budget:
+            if phase == "diffusion":
+                break
             acoustic_state["draft_done"] = True
             acoustic_state["phase"] = "diffusion"
-            if dry_run:
-                break
             continue
-        if start >= budget and phase == "diffusion":
-            break
-        optimizer = make_adamw((parameter for parameter in model.parameters() if parameter.requires_grad), lr=1e-4, fused=device == "cuda")
-        if ckpt.exists():
-            payload = torch.load(ckpt, map_location=device, weights_only=True)
-            model.load_state_dict(payload["model"])
-            if phase == "diffusion":
-                freeze_draft(model)
-            try:
-                optimizer.load_state_dict(payload["optimizer"])
-            except Exception:
-                pass
-            start = int(payload["step"])
-        raw = model
-        compiled = model
         if device == "cuda":
-            from pipeline.compile_step import maybe_compile
+            from pipeline.compile_step import compile_parts
 
-            compiled = maybe_compile(model, enabled=True)
-        compiled.train()
+            compile_parts(model, phase)
+        model.train()
         if phase == "diffusion":
             model.draft.eval()
         losses: list[float] = []
         phase_ran = 0
+        plateaued = False
         iterator = iter(loader)
-        target = 1 if dry_run else budget
-        while start + phase_ran < target and time.time() < deadline:
+        while start + phase_ran < budget and time.time() < deadline:
             if steps is not None and ran >= steps:
                 break
             try:
@@ -201,52 +204,39 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
             mark_step_begin()
             optimizer.zero_grad(set_to_none=True)
             with autocast_bf16(device == "cuda"):
-                loss = loss_fn(compiled, batch)
+                loss = loss_fn(model, batch)
             loss.backward()
             optimizer.step()
             last = loss.detach()
             losses.append(float(last.float().cpu()))
             phase_ran += 1
             ran += 1
-            if phase == "draft" and not dry_run and loss_plateau(losses):
+            if phase == "draft" and not dry_run and loss_plateau(losses, step=start + phase_ran):
+                plateaued = True
                 break
-        _save_acoustic(ckpt, raw, optimizer, start + phase_ran, phase)
-        _save_acoustic(combined, raw, optimizer, start + phase_ran, phase)
+        _save_acoustic(ckpt, model, optimizer, start + phase_ran, phase)
+        _save_acoustic(combined, model, optimizer, start + phase_ran, phase)
         if phase == "draft":
             acoustic_state["draft_steps"] = start + phase_ran
-            if dry_run or acoustic_state["draft_steps"] >= DRAFT_STEP_BUDGET or loss_plateau(losses):
+            if plateaued or acoustic_state["draft_steps"] >= budget:
                 acoustic_state["draft_done"] = True
                 acoustic_state["phase"] = "diffusion"
         else:
             acoustic_state["diffusion_steps"] = start + phase_ran
             acoustic_state["phase"] = "diffusion"
         phase_reports.append({"phase": phase, "steps_ran": phase_ran, "steps_done": start + phase_ran})
-        ledger = load_ledger(ledger_path)
-        ledger["acoustic"] = acoustic_state
-        save_ledger(ledger_path, ledger)
-        if dry_run and phase == "diffusion":
+        progress = load_progress(state_path)
+        progress["acoustic"] = acoustic_state
+        save_ledger(state_path, progress)
+        if phase == "diffusion" or (steps is not None and ran >= steps):
             break
-        if steps is not None and ran >= steps:
-            break
-        if phase == "diffusion" and acoustic_state["diffusion_steps"] >= budget:
-            break
-        if dry_run and phase == "draft" and acoustic_state.get("draft_done"):
-            continue
     wall = time.time() - container_started
-    billed = billed_usd(wall)
-    spent = spent_before + billed
-    record_chunk(
-        ledger_path,
+    record_progress(
+        state_path,
         stage=4,
         steps_done=int(acoustic_state.get("draft_steps", 0)) + int(acoustic_state.get("diffusion_steps", 0)),
-        sec_per_step=wall / max(1, ran),
-        spent_usd=spent,
         wall_sec=wall,
-        billed=billed,
     )
-    ledger = load_ledger(ledger_path)
-    ledger["acoustic"] = acoustic_state
-    save_ledger(ledger_path, ledger)
     return {
         "stage": 4,
         "steps_ran": ran,
@@ -254,7 +244,6 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
         "phases": phase_reports,
         "loss_last": None if last is None else float(last.float().cpu()),
         "gpu_wall_sec": wall,
-        "billed_usd": billed,
         "frames": frames,
         "batch": batch_size,
         "stretch": True,

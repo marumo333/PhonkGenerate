@@ -1,13 +1,16 @@
 """商用 Volume の音声から、ボコーダ用の短い区間を取る。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from pipeline.fsio import atomic_savez, atomic_write_json
 from pipeline.loops import decode_mono
+from pipeline.manifest import sha256_file
 from pipeline.mel import HOP, N_MELS, SAMPLE_RATE, wav_to_mel
 
 SEGMENT = 16384
@@ -52,19 +55,21 @@ class VocoderSegments(Dataset):
         return torch.from_numpy(mel), torch.from_numpy(wave).unsqueeze(0)
 
 
-def cache_dir_for(root: Path) -> Path:
-    return root / "production" / "vocoder-cache"
+def cache_dir_for(work_dir: Path) -> Path:
+    return work_dir / "vocoder-cache"
 
 
-def precompute_vocoder_cache(root: Path, paths: list[Path], *, windows_per_file: int = 4) -> Path:
-    """区間とメルを Volume に先に書く。学習中の復号を減らす。"""
-    dest = cache_dir_for(root)
+def precompute_vocoder_cache(work_dir: Path, paths: list[Path], *, windows_per_file: int = 4) -> Path:
+    """区間とメルを Volume に先に書く。学習中の復号を減らす。入力が変われば作り直す。"""
+    dest = cache_dir_for(work_dir)
     dest.mkdir(parents=True, exist_ok=True)
     marker = dest / "index.json"
-    if marker.exists():
+    inputs = [[str(path), sha256_file(path)] for path in paths]
+    if marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("inputs") == inputs:
         return dest
-    import json
-
+    marker.unlink(missing_ok=True)
+    for old in dest.glob("*.npz"):
+        old.unlink()
     written = []
     for file_index, path in enumerate(paths):
         audio = decode_mono(path, SAMPLE_RATE)
@@ -76,9 +81,9 @@ def precompute_vocoder_cache(root: Path, paths: list[Path], *, windows_per_file:
             wave = audio[start : start + SEGMENT].astype(np.float32)
             mel = wav_to_mel(wave).astype(np.float32)
             name = f"{file_index:05d}-{window:02d}.npz"
-            np.savez(dest / name, wave=wave, mel=mel)
+            atomic_savez(dest / name, wave=wave, mel=mel)
             written.append(name)
-    marker.write_text(json.dumps({"items": written, "segment": SEGMENT}, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(marker, {"items": written, "segment": SEGMENT, "inputs": inputs})
     return dest
 
 
@@ -110,9 +115,7 @@ class VocoderCache(Dataset):
 
 
 def commercial_audio_paths(root: Path) -> list[Path]:
-    """段階 1 の商用音声と、あればつくよみちゃんのレンダリング。"""
-    import json
-
+    """段階 1 の商用音声と、あればつくよみちゃんのレンダリング。評価用のレンダリングは入れない。"""
     paths: list[Path] = []
     manifest_path = root / "manifest.json"
     if manifest_path.exists():
