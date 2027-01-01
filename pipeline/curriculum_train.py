@@ -176,8 +176,10 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
             start = int(payload["step"])
         raw = model
         compiled = model
-        if device == "cuda" and not dry_run:
-            compiled = torch.compile(model, mode="reduce-overhead")
+        if device == "cuda":
+            from pipeline.compile_step import maybe_compile
+
+            compiled = maybe_compile(model, enabled=True)
         compiled.train()
         if phase == "diffusion":
             model.draft.eval()
@@ -194,6 +196,9 @@ def train_acoustic_chunk(root: Path, *, steps: int | None, dry_run: bool, contai
                 iterator = iter(loader)
                 batch = next(iterator)
             batch = tuple(tensor.to(device, non_blocking=device == "cuda") for tensor in batch)
+            from pipeline.compile_step import mark_step_begin
+
+            mark_step_begin()
             optimizer.zero_grad(set_to_none=True)
             with autocast_bf16(device == "cuda"):
                 loss = loss_fn(compiled, batch)

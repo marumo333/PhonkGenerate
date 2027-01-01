@@ -265,20 +265,9 @@ def bench_vocoder(*, warmup: int = 3, steps: int = 12, device: str | None = None
     discriminator.train()
 
     def one_step() -> None:
-        fake = generator(mel)[..., :VOCODER_SAMPLES]
-        opt_d.zero_grad(set_to_none=True)
-        real_scores = discriminator(wave)
-        fake_scores = discriminator(fake.detach())
-        loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(
-            torch.mean(score**2) for score in fake_scores
-        )
-        loss_d.backward()
-        opt_d.step()
-        opt_g.zero_grad(set_to_none=True)
-        fake_scores = discriminator(fake)
-        loss_g = sum(torch.mean((score - 1) ** 2) for score in fake_scores) + 45.0 * F.l1_loss(fake, wave)
-        loss_g.backward()
-        opt_g.step()
+        from pipeline.bench_gpus import vocoder_gan_step
+
+        vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, bf16=False)
 
     for _ in range(warmup):
         one_step()

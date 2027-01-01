@@ -333,9 +333,11 @@ def train_vocoder_production(
         iterator = iter(loader)
         generator_run = raw_generator
         discriminator_run = raw_discriminator
-        if device == "cuda" and not dry_run:
-            generator_run = torch.compile(raw_generator, mode="reduce-overhead")
-            discriminator_run = torch.compile(raw_discriminator, mode="reduce-overhead")
+        if device == "cuda":
+            from pipeline.compile_step import maybe_compile
+
+            generator_run = maybe_compile(raw_generator, enabled=True)
+            discriminator_run = maybe_compile(raw_discriminator, enabled=True)
         generator_run.train()
         discriminator_run.train()
         compiled_segment = segment
@@ -353,28 +355,9 @@ def train_vocoder_production(
             mel, wave = next(iterator)
         mel = mel.to(device, non_blocking=bf16)
         wave = wave.to(device, non_blocking=bf16)
-        with autocast_bf16(bf16):
-            fake = generator_run(mel)[..., : wave.size(-1)]
-        fake = fake.float()
-        wave = wave.float()
-        opt_d.zero_grad(set_to_none=True)
-        real_scores, _real_features = discriminator_run(wave, return_features=True)
-        fake_scores, _fake_features = discriminator_run(fake.detach(), return_features=True)
-        loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(torch.mean(score**2) for score in fake_scores)
-        loss_d.backward()
-        opt_d.step()
-        opt_g.zero_grad(set_to_none=True)
-        fake_scores, fake_features = discriminator_run(fake, return_features=True)
-        _real_scores, real_features = discriminator_run(wave, return_features=True)
-        mel_loss = F.l1_loss(torch_logmel(fake), torch_logmel(wave))
-        loss_g = (
-            sum(torch.mean((score - 1) ** 2) for score in fake_scores)
-            + feature_matching_loss(real_features, fake_features)
-            + 45.0 * mel_loss
-        )
-        loss_g.backward()
-        opt_g.step()
-        last = loss_g.detach()
+        from pipeline.bench_gpus import vocoder_gan_step
+
+        last = vocoder_gan_step(generator_run, discriminator_run, opt_g, opt_d, mel, wave, bf16=bf16)
         ran += 1
         phase_seconds.setdefault(str(segment), []).append(time.time() - step_began)
         if ran % VOCODER_CHECKPOINT_EVERY == 0:

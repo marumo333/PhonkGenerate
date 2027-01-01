@@ -334,7 +334,9 @@ def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
 
     started = time.time()
     call_id = modal_call_id()
-    report = train_vocoder_production(Path("/data"), steps=2 if dry_run else None, container_started=started)
+    report = train_vocoder_production(
+        Path("/data"), steps=2 if dry_run else None, container_started=started, dry_run=dry_run
+    )
     report.update(close_gpu_bill(Path("/data"), started=started, call_id=call_id, commit=commercial.commit))
     return report
 
@@ -703,7 +705,14 @@ def _bench_gpu_body(gpu_name: str) -> dict:
     from pipeline.bench_gpus import bench_one_gpu
 
     commercial.reload()
-    report = bench_one_gpu(gpu_name, Path("/data"))
+    try:
+        report = bench_one_gpu(gpu_name, Path("/data"))
+    except Exception as error:
+        report = {
+            "gpu": gpu_name,
+            "error": f"{type(error).__name__}: {error}",
+            "fits_memory": False,
+        }
     commercial.commit()
     return report
 
@@ -744,13 +753,18 @@ def bench_gpu_a10() -> dict:
 def bench_gpus() -> dict:
     from pipeline.bench_gpus import write_gpu_bench
 
-    rows = [
-        bench_gpu_a100_40.remote(),
-        bench_gpu_a100_80.remote(),
-        bench_gpu_h100.remote(),
-        bench_gpu_l40s.remote(),
-        bench_gpu_a10.remote(),
-    ]
+    rows = []
+    for name, fn in (
+        ("A100-40GB", bench_gpu_a100_40),
+        ("A100-80GB", bench_gpu_a100_80),
+        ("H100", bench_gpu_h100),
+        ("L40S", bench_gpu_l40s),
+        ("A10", bench_gpu_a10),
+    ):
+        try:
+            rows.append(fn.remote())
+        except Exception as error:
+            rows.append({"gpu": name, "error": f"{type(error).__name__}: {error}", "fits_memory": False})
     commercial.reload()
     report = write_gpu_bench(Path("/data"), rows)
     commercial.commit()

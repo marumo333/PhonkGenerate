@@ -13,6 +13,7 @@ from pipeline.compile_cache import enable_compile_cache
 from pipeline.cost import GPU_MEMORY_GIB, gpu_hour_rate, pick_gpu
 from pipeline.diffusion import ShallowDiffusionAcoustic
 from pipeline.gpu_config import save_gpu_choice
+from pipeline.compile_step import COMPILE_MODE
 from pipeline.vocoder import BigVGANBase44k, MultiPeriodDiscriminator
 
 BENCH_SECONDS = 360
@@ -28,10 +29,13 @@ def _peak_gib() -> float | None:
 
 
 def _time_loss(model, optimizer, device: str, loss_fn, *, budget_sec: float) -> dict:
+    from pipeline.compile_step import mark_step_begin
+
     loader = _loader(10_000, 1)
     iterator = iter(loader)
     model.train()
     for _ in range(WARMUP):
+        mark_step_begin()
         batch = _to_device(next(iterator), device)
         optimizer.zero_grad(set_to_none=True)
         with autocast_bf16(device == "cuda"):
@@ -42,6 +46,7 @@ def _time_loss(model, optimizer, device: str, loss_fn, *, budget_sec: float) -> 
     began = time.perf_counter()
     steps = 0
     while time.perf_counter() - began < budget_sec:
+        mark_step_begin()
         batch = _to_device(next(iterator), device)
         optimizer.zero_grad(set_to_none=True)
         with autocast_bf16(device == "cuda"):
@@ -54,30 +59,120 @@ def _time_loss(model, optimizer, device: str, loss_fn, *, budget_sec: float) -> 
     return {"sec_per_step": elapsed / max(1, steps), "steps_timed": steps, "timed_sec": elapsed}
 
 
+def vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, *, bf16: bool):
+    """生成器の出力は、識別器の後の呼び出しまで残るので複製する。"""
+    from pipeline.compile_step import clone_tree, mark_step_begin
+    from pipeline.mel import torch_logmel
+    from pipeline.vocoder import feature_matching_loss
+
+    mark_step_begin()
+    with autocast_bf16(bf16):
+        fake = generator(mel)[..., : wave.size(-1)]
+    fake = clone_tree(fake).float()
+    wave = wave.float()
+    opt_d.zero_grad(set_to_none=True)
+    real_scores, _real_features = discriminator(wave, return_features=True)
+    fake_scores, _fake_features = discriminator(fake.detach(), return_features=True)
+    real_scores = clone_tree(real_scores)
+    fake_scores = clone_tree(fake_scores)
+    loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(torch.mean(score**2) for score in fake_scores)
+    loss_d.backward()
+    opt_d.step()
+    opt_g.zero_grad(set_to_none=True)
+    fake_scores, fake_features = discriminator(fake, return_features=True)
+    fake_scores = clone_tree(fake_scores)
+    fake_features = clone_tree(fake_features)
+    _real_scores, real_features = discriminator(wave, return_features=True)
+    real_features = clone_tree(real_features)
+    mel_loss = F.l1_loss(torch_logmel(fake), torch_logmel(wave))
+    loss_g = (
+        sum(torch.mean((score - 1) ** 2) for score in fake_scores)
+        + feature_matching_loss(real_features, fake_features)
+        + 45.0 * mel_loss
+    )
+    loss_g.backward()
+    opt_g.step()
+    return loss_g.detach()
+
+
+def run_vocoder_steps(device: str, *, steps: int, compile_mode: str, batch: int, samples: int) -> dict:
+    from pipeline.compile_step import maybe_compile
+
+    generator = BigVGANBase44k().to(device)
+    discriminator = MultiPeriodDiscriminator().to(device)
+    opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
+    opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
+    compiled = device == "cuda" or compile_mode == COMPILE_MODE
+    # CPU でも同じ compile 設定を試し、使えなければ未コンパイルで 3 ステップを回す。
+    try:
+        generator_run = maybe_compile(generator, enabled=True)
+        discriminator_run = maybe_compile(discriminator, enabled=True)
+    except Exception:
+        generator_run = generator
+        discriminator_run = discriminator
+        compiled = False
+    frames = samples // 512
+    mel = torch.randn(batch, 128, frames, device=device)
+    wave = torch.randn(batch, 1, samples, device=device)
+    last = None
+    for _ in range(steps):
+        last = vocoder_gan_step(generator_run, discriminator_run, opt_g, opt_d, mel, wave, bf16=device == "cuda")
+    return {
+        "steps": steps,
+        "finite": bool(last is not None and torch.isfinite(last).all()),
+        "compile_mode": compile_mode,
+        "compiled": compiled,
+    }
+
+
+def run_acoustic_steps(device: str, *, steps: int, compile_mode: str, batch: int, frames: int, phonemes: int) -> dict:
+    from pipeline.accel import autocast_bf16
+    from pipeline.acoustic_phases import draft_loss
+    from pipeline.compile_step import mark_step_begin, maybe_compile
+
+    model = ShallowDiffusionAcoustic().to(device)
+    try:
+        model_run = maybe_compile(model, enabled=True)
+    except Exception:
+        model_run = model
+    optimizer = make_adamw(model.parameters(), lr=1e-4, fused=device == "cuda")
+    ph = torch.randint(1, 20, (batch, phonemes), device=device)
+    pitch = torch.randint(40, 60, (batch, phonemes), device=device)
+    dur = torch.full((batch, phonemes), max(1, frames // phonemes), dtype=torch.long, device=device)
+    dur[:, -1] += frames - int(dur[0].sum())
+    mel = torch.randn(batch, frames, 128, device=device)
+    last = None
+    model_run.train()
+    for _ in range(steps):
+        mark_step_begin()
+        optimizer.zero_grad(set_to_none=True)
+        with autocast_bf16(device == "cuda"):
+            loss = draft_loss(model_run, (ph, pitch, dur, mel))
+        loss.backward()
+        optimizer.step()
+        last = loss.detach()
+    return {
+        "steps": steps,
+        "finite": bool(last is not None and torch.isfinite(last).all()),
+        "compile_mode": compile_mode,
+    }
+
+
 def _time_vocoder(device: str, *, budget_sec: float) -> dict:
+    from pipeline.compile_step import maybe_compile
+
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
     opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     opt_d = make_adamw(discriminator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
     if device == "cuda":
-        generator = torch.compile(generator, mode="reduce-overhead")
-        discriminator = torch.compile(discriminator, mode="reduce-overhead")
+        generator = maybe_compile(generator, enabled=True)
+        discriminator = maybe_compile(discriminator, enabled=True)
     mel = torch.randn(VOCODER_BATCH, 128, 32, device=device)
     wave = torch.randn(VOCODER_BATCH, 1, 16384, device=device)
 
     def one_step() -> None:
-        fake = generator(mel)[..., :16384]
-        opt_d.zero_grad(set_to_none=True)
-        real_scores = discriminator(wave)
-        fake_scores = discriminator(fake.detach())
-        loss_d = sum(torch.mean((score - 1) ** 2) for score in real_scores) + sum(torch.mean(score**2) for score in fake_scores)
-        loss_d.backward()
-        opt_d.step()
-        opt_g.zero_grad(set_to_none=True)
-        fake_scores = discriminator(fake)
-        loss_g = sum(torch.mean((score - 1) ** 2) for score in fake_scores) + 45.0 * F.l1_loss(fake, wave)
-        loss_g.backward()
-        opt_g.step()
+        vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, bf16=device == "cuda")
 
     for _ in range(3):
         one_step()
@@ -135,13 +230,14 @@ def bench_one_gpu(gpu_name: str, root=None) -> dict:
         "usd_per_acoustic_500k": ACOUSTIC_STEPS_PROJECT * acoustic_sec / 3600.0 * rate,
         "usd_per_vocoder_110k": VOCODER_STEPS_PROJECT * vocoder["sec_per_step"] / 3600.0 * rate,
         "wall_sec": time.perf_counter() - began,
-        "compile": "reduce-overhead",
+        "compile": COMPILE_MODE,
         "bf16": device == "cuda",
     }
 
 
 def write_gpu_bench(root, rows: list[dict]) -> dict:
-    chosen = pick_gpu(rows)
+    usable = [row for row in rows if row.get("fits_memory") and not row.get("error")]
+    chosen = pick_gpu(usable) if usable else None
     report = {
         "rows": rows,
         "chosen": chosen,
@@ -152,5 +248,6 @@ def write_gpu_bench(root, rows: list[dict]) -> dict:
     import json
 
     dest.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    save_gpu_choice(root, chosen["gpu"], {"source": "bench-gpus", "usd": chosen})
+    if chosen is not None:
+        save_gpu_choice(root, chosen["gpu"], {"source": "bench-gpus", "usd": chosen})
     return report

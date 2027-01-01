@@ -40,20 +40,24 @@ def freeze_draft(model: ShallowDiffusionAcoustic) -> None:
 
 
 def draft_loss(model: ShallowDiffusionAcoustic, batch) -> torch.Tensor:
+    from pipeline.compile_step import clone_tree
+
     ph, pitch, dur, mel = batch
-    draft, dur_hat, pitch_hat = model.draft_mel(ph, pitch, dur, mel.size(1))
+    draft, dur_hat, pitch_hat = clone_tree(model.draft_mel(ph, pitch, dur, mel.size(1)))
     return F.l1_loss(draft, mel) + 0.1 * F.mse_loss(dur_hat, dur.float()) + 0.1 * F.mse_loss(pitch_hat, pitch.float())
 
 
 def diffusion_only_loss(model: ShallowDiffusionAcoustic, batch) -> torch.Tensor:
+    from pipeline.compile_step import clone_tree
+
     ph, pitch, dur, mel = batch
     with torch.no_grad():
-        cond = model.condition(ph, pitch, dur, mel.size(1))
+        cond = clone_tree(model.condition(ph, pitch, dur, mel.size(1)))
     step = torch.randint(1, DIFFUSION_STEPS, (mel.size(0),), device=mel.device)
     noise = torch.randn_like(mel)
     alpha = model.alpha_bar[step - 1].view(-1, 1, 1)
     noisy = alpha.sqrt() * mel + (1.0 - alpha).sqrt() * noise
-    pred_noise = model.denoise(noisy, cond, step)
+    pred_noise = clone_tree(model.denoise(noisy, cond, step))
     return F.mse_loss(pred_noise, noise)
 
 
