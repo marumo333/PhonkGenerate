@@ -30,7 +30,7 @@ def run_outer(
     evaluate_generated,
     max_chunks: int = 20,
 ) -> dict:
-    """train_chunk と評価は呼び出し側が渡す。Modal では spawn して重ねられる。"""
+    """train_chunk と評価は呼び出し側が渡す。Modal では起動して重ねられる。"""
     calibration = calibrate()
     chunks = []
     decision = "continue"

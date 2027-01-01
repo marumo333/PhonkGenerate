@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=20270102)
     args = parser.parse_args(argv)
     written = export_plans(args.export, args.out, seed=args.seed)
-    print(f"{written} plans -> {args.out}")
+    print(f"{written} 件のプランを {args.out} に書いた")
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ GitHub の説明は「日本語の歌詞でPhonk musicを作れるOSS」。以�
 
 音楽の知識がない利用者が自然言語のプロンプトを書くと、明るいモンタージェム調で、日本語の女性ボーカルが入った曲を出す。利用者は音高も BPM も指定しない。日本語を先にする。英語の混在は後回し。
 
-参照曲は DJ RIO FUNK「Montagem Natsu」（2026、136 BPM、調は E minor の可能性）。ジャンルの特徴だけを参照し、メロディ、歌詞、音声は使わない。
+参照曲は DJ RIO FUNK「Montagem Natsu」（2026、136 BPM、調はホ短調の可能性）。ジャンルの特徴だけを参照し、メロディ、歌詞、音声は使わない。
 
 スタイルは 2 つ持つ。
 
@@ -248,7 +248,7 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | 明るいモンタージェムらしさ、Phonk らしさの分類器 | TBD |
 | 声の同一性の正式な測り方 | TBD |
 | 英語および日英混在 | 後回し |
-| 参照曲の調（E minor） | 可能性。未確定 |
+| 参照曲の調（ホ短調） | 可能性。未確定 |
 
 ## 出典
 
@@ -267,8 +267,8 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 - Modal の料金: https://modal.com/pricing
 - MLX `mlx.nn.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html
 - MLX `mlx.core.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.quantize.html
-- MLX Memory Management: https://ml-explore.github.io/mlx/build/html/python/memory_management.html
-- MLX Lazy Evaluation: https://ml-explore.github.io/mlx/build/html/usage/lazy_evaluation.html
-- MLX Unified Memory: https://ml-explore.github.io/mlx/build/html/usage/unified_memory.html
-- MLX Data Types: https://ml-explore.github.io/mlx/build/html/python/data_types.html
+- MLX のメモリ管理: https://ml-explore.github.io/mlx/build/html/python/memory_management.html
+- MLX の遅延評価: https://ml-explore.github.io/mlx/build/html/usage/lazy_evaluation.html
+- MLX のユニファイドメモリ: https://ml-explore.github.io/mlx/build/html/usage/unified_memory.html
+- MLX のデータ型: https://ml-explore.github.io/mlx/build/html/python/data_types.html
 - 著作権法第 30 条の 4、および文化庁「AI と著作権に関する考え方について」（2024-03）

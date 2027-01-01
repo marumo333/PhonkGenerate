@@ -33,7 +33,7 @@ def main() -> None:
     if bad:
         print("失敗  固定版と違う:\n  " + "\n  ".join(bad), file=sys.stderr)
         raise SystemExit(1)
-    print("pins ok")
+    print("固定版は一致")
 
 
 if __name__ == "__main__":

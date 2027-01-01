@@ -127,7 +127,7 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 問い: 最終的に何を出すか。参照曲と学習データの権利をどう扱うか。16GB でどの構成にするか。明るい日本語女性ボーカル用のデータはあるか。
 - 原則: 自然言語から、明るいモンタージェムと日本語の女性ボーカルを出す。使えるデータだけで学習する。最初から推論できる大きさにする。カリキュラムの順を守る。測ってから決める。
 - 指標: [project-goals.md](project-goals.md) の全体指標。ライセンスと規模が記録されていること。遅延とメモリ予算はまだ測っていない。
-- 条件: 2027-01-01（JST）の決定。参照曲 DJ RIO FUNK「Montagem Natsu」（2026、136 BPM、調は E minor の可能性）の聴取と数値解析。公開データの追加調査。全文は [research/datasets.md](research/datasets.md)。サンプル方針は [research/samples.md](research/samples.md)。
+- 条件: 2027-01-01（JST）の決定。参照曲 DJ RIO FUNK「Montagem Natsu」（2026、136 BPM、調はホ短調の可能性）の聴取と数値解析。公開データの追加調査。全文は [research/datasets.md](research/datasets.md)。サンプル方針は [research/samples.md](research/samples.md)。
 - 結果:
   - 目標: 音楽の知識がない利用者が自然言語（例: 「夏っぽくて切ないモンタージェム」）を書くと、明るいモンタージェム調で日本語の女性ボーカルが入った曲が出る。利用者は音高も BPM も指定しない。
   - 聴取: 明るい J-POP 寄り。ギターのストローク、ドラムキット、ベース、途切れない女性ボーカル、フック「夏なんていらない」。808 のスライド、カウベルのメロディ、tamborzão は聴こえなかった。数値解析では、サビに約 40〜57 Hz の強い低域があった。
@@ -303,7 +303,7 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 原則: 使えるデータだけで学習する。測ってから決める。
 - 指標: 音高、リズム、歌詞の CER。
 - 条件: 利用者の決定。規約は https://tyc.rei-yumesaki.net/material/utau/terms/ の 2026-11 改定。
-- 結果: 音高は mir_eval の raw pitch accuracy が 50 cent 以内で 0.90 以上、で確定。リズムは拍の F 値 0.90 以上とテンポ誤差 1 BPM 以内のまま仮。歌詞の CER は TBD。各段階は合格線まで学習して止め、次へ進む。全体は 85 ドル。つくよみちゃんの声が出るモデルは、Hugging Face で商用配布できる。モデルカード先頭の公式クレジット、規約の継承、名前の制限が条件。ライセンスは MIT や Apache にしない。音源は実行時に取り、リポジトリには入れない。声が分からなくなったモデルは制限なし。
+- 結果: 音高は mir_eval の `raw pitch accuracy`（生の音高正解率）が 50 cent 以内で 0.90 以上、で確定。リズムは拍の F 値 0.90 以上とテンポ誤差 1 BPM 以内のまま仮。歌詞の CER は TBD。各段階は合格線まで学習して止め、次へ進む。全体は 85 ドル。つくよみちゃんの声が出るモデルは、Hugging Face で商用配布できる。モデルカード先頭の公式クレジット、規約の継承、名前の制限が条件。ライセンスは MIT や Apache にしない。音源は実行時に取り、リポジトリには入れない。声が分からなくなったモデルは制限なし。
 - 限界: リズムと CER は未確定。コーパスの規約は未読。モデルカードはまだ無い。
 - 判定: 採用。
 
@@ -402,7 +402,7 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 問い: 学習を止める歌詞の CER を、どう確定するか。
 - 原則: 測ってから決める。歌詞の読みと音高を明示する。
 - 指標: 乾いた歌声ステムの CER。聴取。
-- 条件: 利用者の決定。判定器は `openai/whisper-large-v3-turbo`。リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`。`language=ja`。greedy、temperature 0。
+- 条件: 利用者の決定。判定器は `openai/whisper-large-v3-turbo`。リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`。`language=ja`。復号は貪欲法、temperature 0。
 - 結果: 合格は、生成の CER が `min(同じ楽譜のつくよみちゃん UTAU 参照の CER + 10 ポイント, 20%)` 以下であること。加えて、フレーズの 80% 以上が CER 30% 以下で、聴取に合格すること。参照は学習に使っていない held-out を 50 フレーズ以上。途中のゲートは参照 + 15 ポイント、上限 30%。正規化は NFKC、空白と句読点の除去、カタカナをひらがなにすること。漢字は読みに開かない。仮の参照は 18 フレーズ、CPU。turbo は 1.59% で、合格線はおよそ 11.6%。small は 8.99%。比較の公開値は、JSUT の Whisper large-v3 が 7.1%、small が 14.2%（https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0）。ReazonSpeech k2 v2 の JSUT は 6.45（https://research.reazon.jp/blog/2024-08-01-ReazonSpeech.html）。Parakeet ja の JSUT は 6.4%（https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja）。IdolSongsJp の Whisper large、lead vocal は 39.7%（https://arxiv.org/html/2507.01349v1）。
 - 限界: 正式な 50 フレーズ以上の参照はまだ測っていない。生成曲の CER も未測定。Transformers はまだ依存に入れていない。`pipeline/evaluate.py` に CER の定数は無い。
 - 判定: 採用。
@@ -510,7 +510,7 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 - 指標: 秒/ステップ。請求は GPU コンテナの時間。
 - 条件: 利用者が Modal で測った。この作業では再実行していない。
 - 結果: 音響 fp32 は 0.441 秒/ステップ。bf16 と reduce-overhead は 0.1534 秒/ステップ。500,000 ステップとボコーダ 110,000 ステップの合計は約 63.34 ドル。段階 1 の再開では、100 ステップの塊の gpu_wall_sec が約 0.2 秒だった。これは学習ループの時間で、関数の入口から Volume 書き込みまでの時間ではない。
-- 判定: 修正して採用。請求は commit のあとで閉じる。乾式で Modal の billing report と突き合わせる。
+- 判定: 修正して採用。請求は Volume への書き込みのあとで閉じる。乾式で Modal の請求報告と突き合わせる。
 
 ## 2027-01-01 段階 3〜4 の合格は生成した歌声で見る
 
@@ -525,7 +525,7 @@ PDMX の J-POP 候補調査: [research/pdmx-jpop.md](research/pdmx-jpop.md)
 
 - 問い: 乾式の台帳は、Modal の請求と同じ額を数えているか。
 - 原則: 費用の上限。測った値を残す。
-- 指標: 台帳のドルと、Modal の billing report のドル。
+- 指標: 台帳のドルと、Modal の請求報告のドル。
 - 条件: 利用者が d1e97a7 を乾式で回した。アプリは ap-Na7zNkHOn0n8ElXGsbsrpN。21:18–21:27 JST。この作業では再実行していない。
 - 結果: 台帳は 0.0427 ドル、壁時計 63.7 秒。同じアプリの Modal の報告は 0.3043 ドル。台帳はおよそ 7 分の 1。台帳は GPU 関数の中の時計だけで、CPU の評価、画像の取得と起動、縮小待ちが入っていなかった。関数の scaledown_window は既定のまま残っていた。
 - 限界: 報告は時間単位で、反映に遅れがある。

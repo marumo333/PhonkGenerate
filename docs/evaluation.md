@@ -102,7 +102,7 @@ Lean では、音声が音楽として正しいことを証明しない。理由
 
 ## 歌詞の聞き取り
 
-2027-01-01 16:50 JST の決定。判定器は Whisper large-v3-turbo。Hugging Face Transformers で `openai/whisper-large-v3-turbo` を読み、リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9` に固定する。`language=ja`。復号は greedy、temperature 0。
+2027-01-01 16:50 JST の決定。判定器は Whisper large-v3-turbo。Hugging Face の Transformers で `openai/whisper-large-v3-turbo` を読み、リビジョンは `41f01f3fe87f28c78e2fbf8b568835947dd65ed9` に固定する。`language=ja`。復号は貪欲法、temperature 0。
 
 測るのは、歪んだ 808 などを混ぜる前の、乾いた歌声ステム。指標は CER。
 

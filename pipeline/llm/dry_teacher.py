@@ -66,7 +66,7 @@ def prepare_teacher_dry(
     )
     (out / "eval.json").write_text(json.dumps(load_eval_items(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     reason_text = ", ".join(f"{name}={count}" for name, count in sorted(reasons.items())) or "なし"
-    printed = f"pass {passed}\nreject {rejected}\nreasons: {reason_text}"
+    printed = f"通過 {passed}\n却下 {rejected}\n理由: {reason_text}"
     print(printed, flush=True)
     summary = {
         "passed": passed,

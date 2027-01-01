@@ -55,7 +55,7 @@ def check_docs() -> None:
                 missing.append(f"{rel} -> {href}")
     if missing:
         fail("Markdown のリンク先がない:\n  " + "\n  ".join(missing))
-    print("docs ok")
+    print("文書は問題なし")
 
 
 def check_large_files() -> None:
@@ -68,7 +68,7 @@ def check_large_files() -> None:
             bad.append(f"{path.relative_to(ROOT)} ({size} bytes)")
     if bad:
         fail("大きすぎる音声・モデルファイル:\n  " + "\n  ".join(bad))
-    print("large files ok")
+    print("大きいファイルは問題なし")
 
 
 def check_secrets() -> None:
@@ -86,7 +86,7 @@ def check_secrets() -> None:
                 hits.append(f"{rel}: {label}")
     if hits:
         fail("秘密情報らしき文字列:\n  " + "\n  ".join(hits))
-    print("secrets ok")
+    print("秘密情報は見当たらない")
 
 
 def check_python() -> None:
@@ -98,7 +98,7 @@ def check_python() -> None:
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if not result.wasSuccessful():
         fail("bench のテストが失敗した")
-    print("python ok")
+    print("Python の検査は通過")
 
 
 def _has_swiftc() -> bool:

@@ -57,16 +57,16 @@ def _fixed_acoustic_batch(device: str):
 def _compile_model(model, gpu_name: str, label: str, device: str):
     if device != "cuda":
         return model
-    progress(gpu_name, f"{label} compile start")
+    progress(gpu_name, f"{label} のコンパイル開始")
     began = time.perf_counter()
     compiled = maybe_compile(model, enabled=True)
-    progress(gpu_name, f"{label} compile wrapped in {time.perf_counter() - began:.1f}s")
+    progress(gpu_name, f"{label} のコンパイル準備 {time.perf_counter() - began:.1f} 秒")
     return compiled
 
 
 def _time_loss(model, optimizer, device: str, loss_fn, batch, *, gpu_name: str, label: str) -> dict:
     model.train()
-    progress(gpu_name, f"{label} warmup start")
+    progress(gpu_name, f"{label} の暖機開始")
     compile_began = time.perf_counter()
     for step in range(WARMUP_STEPS):
         mark_step_begin()
@@ -77,10 +77,10 @@ def _time_loss(model, optimizer, device: str, loss_fn, batch, *, gpu_name: str, 
         optimizer.step()
         if step == 0:
             _sync()
-            progress(gpu_name, f"{label} compile end {time.perf_counter() - compile_began:.1f}s")
+            progress(gpu_name, f"{label} のコンパイル終了 {time.perf_counter() - compile_began:.1f} 秒")
     _sync()
-    progress(gpu_name, f"{label} warmup end")
-    progress(gpu_name, f"{label} timed steps start cap={TIMED_STEPS}")
+    progress(gpu_name, f"{label} の暖機終了")
+    progress(gpu_name, f"{label} の計測開始 上限 {TIMED_STEPS} ステップ")
     began = time.perf_counter()
     for _ in range(TIMED_STEPS):
         mark_step_begin()
@@ -91,7 +91,7 @@ def _time_loss(model, optimizer, device: str, loss_fn, batch, *, gpu_name: str, 
         optimizer.step()
     _sync()
     elapsed = time.perf_counter() - began
-    progress(gpu_name, f"{label} timed steps end {elapsed:.1f}s")
+    progress(gpu_name, f"{label} の計測終了 {elapsed:.1f} 秒")
     return {"sec_per_step": elapsed / TIMED_STEPS, "steps_timed": TIMED_STEPS, "timed_sec": elapsed}
 
 
@@ -188,7 +188,7 @@ def run_acoustic_steps(device: str, *, steps: int, compile_mode: str, batch: int
 
 
 def _time_vocoder(device: str, *, gpu_name: str) -> dict:
-    progress(gpu_name, "vocoder model build")
+    progress(gpu_name, "ボコーダのモデルを作る")
     generator = BigVGANBase44k().to(device)
     discriminator = MultiPeriodDiscriminator().to(device)
     opt_g = make_adamw(generator.parameters(), lr=1e-4, fused=device == "cuda", betas=(0.8, 0.99))
@@ -201,42 +201,42 @@ def _time_vocoder(device: str, *, gpu_name: str) -> dict:
     def one_step() -> None:
         vocoder_gan_step(generator, discriminator, opt_g, opt_d, mel, wave, bf16=device == "cuda")
 
-    progress(gpu_name, "vocoder warmup start")
+    progress(gpu_name, "ボコーダの暖機開始")
     compile_began = time.perf_counter()
     for step in range(3):
         one_step()
         if step == 0:
             _sync()
-            progress(gpu_name, f"vocoder compile end {time.perf_counter() - compile_began:.1f}s")
+            progress(gpu_name, f"ボコーダのコンパイル終了 {time.perf_counter() - compile_began:.1f} 秒")
     _sync()
-    progress(gpu_name, "vocoder warmup end")
-    progress(gpu_name, f"vocoder timed steps start cap={TIMED_STEPS}")
+    progress(gpu_name, "ボコーダの暖機終了")
+    progress(gpu_name, f"ボコーダの計測開始 上限 {TIMED_STEPS} ステップ")
     began = time.perf_counter()
     for _ in range(TIMED_STEPS):
         one_step()
     _sync()
     elapsed = time.perf_counter() - began
-    progress(gpu_name, f"vocoder timed steps end {elapsed:.1f}s")
+    progress(gpu_name, f"ボコーダの計測終了 {elapsed:.1f} 秒")
     return {"sec_per_step": elapsed / TIMED_STEPS, "steps_timed": TIMED_STEPS, "timed_sec": elapsed}
 
 
 def bench_one_gpu(gpu_name: str, root=None) -> dict:
     if root is not None:
         cache = enable_compile_cache(root)
-        progress(gpu_name, f"compile cache {cache['arch']} {cache['inductor']}")
+        progress(gpu_name, f"コンパイルキャッシュ {cache['arch']} {cache['inductor']}")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     enable_cuda_math()
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
-        progress(gpu_name, f"device {torch.cuda.get_device_name(0)} capability {torch.cuda.get_device_capability()}")
+        progress(gpu_name, f"装置 {torch.cuda.get_device_name(0)} 計算能力 {torch.cuda.get_device_capability()}")
     began = time.perf_counter()
     batch = _fixed_acoustic_batch(device)
-    progress(gpu_name, "draft model build")
+    progress(gpu_name, "下書きモデルを作る")
     draft_model = ShallowDiffusionAcoustic().to(device)
     draft_model = _compile_model(draft_model, gpu_name, "draft", device)
     draft_opt = make_adamw(draft_model.parameters(), lr=1e-4, fused=device == "cuda")
     draft = _time_loss(draft_model, draft_opt, device, draft_loss, batch, gpu_name=gpu_name, label="draft")
-    progress(gpu_name, "diffusion model build")
+    progress(gpu_name, "拡散モデルを作る")
     diff_model = ShallowDiffusionAcoustic().to(device)
     freeze_draft(diff_model)
     diff_model = _compile_model(diff_model, gpu_name, "diffusion", device)
@@ -250,7 +250,7 @@ def bench_one_gpu(gpu_name: str, root=None) -> dict:
     acoustic_sec = (draft["sec_per_step"] + diffusion["sec_per_step"]) / 2.0
     wall = time.perf_counter() - began
     estimated = estimate_bench_cost_usd(wall_sec=wall, rate_usd_per_hour=rate)
-    progress(gpu_name, f"done wall {wall:.1f}s estimated ${estimated:.3f}")
+    progress(gpu_name, f"完了 壁時計 {wall:.1f} 秒 見積もり {estimated:.3f} ドル")
     return {
         "gpu": gpu_name,
         "device": device,

@@ -203,7 +203,7 @@ class FreesoundDownloadTest(unittest.TestCase):
                     dest.write_bytes(b"RIFF")
 
                 convert.side_effect = write_wav
-                # download_preview writes the mp3; preview_to_wav writes the wav.
+                # download_preview は mp3 を書き、preview_to_wav は wav を書く。
                 def write_mp3(url, dest):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(b"ID3")

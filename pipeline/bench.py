@@ -65,7 +65,7 @@ def _sync() -> None:
 
 
 class _PinnedBatch(Dataset):
-    """固定の合成バッチ。ホスト側は pinned memory に置く。"""
+    """固定の合成バッチ。ホスト側は固定メモリに置く。"""
 
     def __init__(self, batch: int, frames: int, n_ph: int, count: int, seed: int):
         generator = torch.Generator().manual_seed(seed)

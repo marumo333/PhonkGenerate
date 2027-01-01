@@ -118,7 +118,7 @@ modal run --detach pipeline/modal_app.py --action run-curriculum-dry
 modal run --detach pipeline/modal_app.py --action run-curriculum
 ```
 
-請求は、GPU の学習コンテナと CPU の用意・評価・外側のコンテナをすべて数える。外側は `remote` の待ち時間を測るので、画像の取得と起動が入る。各関数の `scaledown_window` は下限の 2 秒で、その秒も台帳に足す。塊の前に Modal の billing report を読み、台帳と報告の大きい方を使う。次の塊の投影が 80 ドルに達したら始めない。上限そのものは 85 ドルのまま。乾式のあと、台帳と報告を `production/billing-reconcile.json` に並べる。報告は時間単位で、反映まで数分かかることがある。手元の `modal run --detach` が切れても読めるよう、外側の要約は Volume の `production/run-summary.json` に書く。
+請求は、GPU の学習コンテナと CPU の用意・評価・外側のコンテナをすべて数える。外側は遠隔呼び出しの待ち時間を測るので、画像の取得と起動が入る。各関数の `scaledown_window` は下限の 2 秒で、その秒も台帳に足す。塊の前に Modal の請求報告を読み、台帳と報告の大きい方を使う。次の塊の投影が 80 ドルに達したら始めない。上限そのものは 85 ドルのまま。乾式のあと、台帳と報告を `production/billing-reconcile.json` に並べる。報告は時間単位で、反映まで数分かかることがある。手元の `modal run --detach` が切れても読めるよう、外側の要約は Volume の `production/run-summary.json` に書く。
 
 ## 手元の段階 1
 

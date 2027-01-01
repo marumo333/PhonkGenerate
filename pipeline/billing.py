@@ -1,8 +1,8 @@
 """全コンテナの請求。呼び出し側の壁時計に、起動と縮小待ちを含める。
 
 関数の中の時計は、画像取得と Python 開始前の起動を見ない。
-外側は remote の待ち時間を測り、scaledown_window を足す。
-上限は台帳と Modal の billing report の大きい方を使い、投影は 80 ドルで止める。
+外側は遠隔呼び出しの待ち時間を測り、scaledown_window を足す。
+上限は台帳と Modal の請求報告の大きい方を使い、投影は 80 ドルで止める。
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def record_remote_container(
     ledger_file: str = "ledger.json",
     stop_usd: float = STOP_USD,
 ) -> dict:
-    """remote の待ち時間と縮小待ちを台帳へ足す。待ち時間は起動を含む。"""
+    """遠隔呼び出しの待ち時間と縮小待ちを台帳へ足す。待ち時間は起動を含む。"""
     if remote_wall_sec < 0:
         raise ValueError("壁時計の秒は 0 以上")
     billed_sec = float(remote_wall_sec) + float(SCALEDOWN_WINDOW_SEC)
@@ -113,7 +113,7 @@ def record_remote_container(
 
 
 def close_gpu_bill(root: Path, *, started: float, call_id: str | None, commit) -> dict:
-    """commit まで含めて壁時計を測り、直前の塊の請求を書き直す。"""
+    """Volume への書き込みまで含めて壁時計を測り、直前の塊の請求を書き直す。"""
     commit()
     wall = time.time() - started
     billed = billed_usd(wall)
@@ -220,7 +220,7 @@ def write_run_summary(root: Path, payload: dict) -> Path:
 
 
 def reconcile_modal_billing(root: Path, *, started: datetime) -> dict:
-    """Modal の usage と台帳の請求を並べる。時間単位の報告なので、短い実行はずれる。"""
+    """Modal の利用量と台帳の請求を並べる。時間単位の報告なので、短い実行はずれる。"""
     ledger = load_ledger(root / "production" / "ledger.json")
     fetched = fetch_modal_app_cost(started=started)
     report = {
@@ -231,7 +231,7 @@ def reconcile_modal_billing(root: Path, *, started: datetime) -> dict:
         "modal_usd": fetched.get("modal_usd"),
         "modal_report": fetched.get("modal_report"),
         "matched": fetched.get("matched", 0),
-        "note": "Modal の billing report は時間単位。反映まで数分かかることがある。上限は台帳と報告の大きい方を使い、投影は 80 ドルで止める。",
+        "note": "Modal の請求報告は時間単位。反映まで数分かかることがある。上限は台帳と報告の大きい方を使い、投影は 80 ドルで止める。",
     }
     if fetched.get("modal_error"):
         report["modal_error"] = fetched["modal_error"]

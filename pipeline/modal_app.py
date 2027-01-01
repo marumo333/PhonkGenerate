@@ -767,7 +767,7 @@ def bench_gpus() -> dict:
         ("L40S", bench_gpu_l40s),
         ("A10", bench_gpu_a10),
     ):
-        print(f"[bench-gpus] spawn {name}", flush=True)
+        print(f"[bench-gpus] {name} を起動", flush=True)
         handles.append((name, fn.spawn()))
     rows = []
     for name, handle in handles:
@@ -876,7 +876,7 @@ def llm_tokenizer_check() -> dict:
     commercial.reload()
     report = check_candidate_tokenizers(Path("/data"))
     commercial.commit()
-    print("[llm-dry] tokenizers", report, flush=True)
+    print("[llm-dry] トークナイザ", report, flush=True)
     return report
 
 
