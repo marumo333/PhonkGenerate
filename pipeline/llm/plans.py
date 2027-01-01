@@ -67,11 +67,18 @@ def normalize_key_token(text: str) -> str | None:
     return None
 
 
+_BPM_PATTERN = re.compile(r"(\d{2,3})\s*BPM|(?:BPM|テンポ)\s*(?:は|が|を|:|：)?\s*(\d{2,3})", re.IGNORECASE)
+
+
+def stated_bpms(text: str) -> list[int]:
+    """文に書いた BPM。"""
+    return [int(match.group(1) or match.group(2)) for match in _BPM_PATTERN.finditer(text)]
+
+
 def _bpm_from_prompt(prompt: str, rng: random.Random) -> int:
-    match = re.search(r"(\d{2,3})\s*BPM|BPM\s*(\d{2,3})|テンポは\s*(\d{2,3})", prompt, flags=re.IGNORECASE)
-    if match:
-        value = next(group for group in match.groups() if group)
-        return max(70, min(180, int(value)))
+    stated = stated_bpms(prompt)
+    if stated:
+        return max(70, min(180, stated[0]))
     if any(word in prompt for word in ("ゆっくり", "バラード", "ローファイ", "チル", "静か")):
         return rng.choice([70, 80, 90, 96])
     if any(word in prompt for word in ("激し", "攻撃", "筋トレ", "170", "165")):

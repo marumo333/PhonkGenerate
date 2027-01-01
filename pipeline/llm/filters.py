@@ -7,6 +7,7 @@ import re
 import unicodedata
 from pathlib import Path
 
+from pipeline.llm.plans import normalize_key_token, stated_bpms
 from pipeline.song_plan import validate_plan
 
 _DATA = Path(__file__).resolve().parent
@@ -115,11 +116,11 @@ def check_pair(request: str, plan: dict, *, seen_requests: list[str] | None = No
     for chord in plan["chords"]:
         if "b" in chord or "♭" in chord:
             reasons.append("chord-flat")
-    bpm_match = re.search(r"(\d{2,3})\s*BPM|BPM\s*(\d{2,3})|テンポは\s*(\d{2,3})", request, flags=re.IGNORECASE)
-    if bpm_match:
-        value = next(group for group in bpm_match.groups() if group)
-        if int(value) != int(plan["bpm"]):
-            reasons.append("bpm-mismatch")
+    if any(value != int(plan["bpm"]) for value in stated_bpms(request)):
+        reasons.append("bpm-mismatch")
+    key = normalize_key_token(request)
+    if key is not None and key != plan["key"]:
+        reasons.append("key-mismatch")
     if "マイナー" in request and plan["mode"] != "minor":
         reasons.append("mode-mismatch")
     if "メジャー" in request and plan["mode"] != "major":

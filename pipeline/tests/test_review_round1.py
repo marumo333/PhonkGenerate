@@ -515,6 +515,18 @@ class RoundFourTest(unittest.TestCase):
             self.assertAlmostEqual(status["spent_usd"], 1.3)
             self.assertAlmostEqual(status["modal_usd"], 1.0)
 
+    def test_requests_must_match_the_plan_tempo_and_key(self):
+        from pipeline.llm.filters import check_pair
+        from pipeline.llm.plans import make_plan
+
+        plan = make_plan("150BPMのDマイナーのインスト、ボーカルなし")
+        self.assertEqual((plan["bpm"], plan["key"], plan["vocal"]), (150, "D", False))
+        for request in ("BPMは150でインスト", "テンポ150、Dマイナーのインスト"):
+            self.assertEqual(check_pair(request, plan), [], request)
+        for request in ("BPMは90でインスト", "BPM は 90 のインスト", "テンポ90のインスト"):
+            self.assertIn("bpm-mismatch", check_pair(request, plan), request)
+        self.assertIn("key-mismatch", check_pair("Cマイナーのインスト", plan))
+
     def test_parentheses_with_letters_are_not_a_life_span(self):
         from pipeline.pd_composers import death_year
 
