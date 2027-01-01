@@ -96,7 +96,7 @@ modal run pipeline/modal_app.py --action stage1-smoke
 
 商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 の商用学習は商用 Volume だけを使う。
 
-非商用に限る Freesound の音と、PDMX の書庫は、非商用 Volume に置く。手元では `data-noncommercial/` になる。PDMX から商用側へ書くのは、商用の曲の発音の位置の格子（`commercial/stage2/pdmx-grids.npz`）だけである。書庫は展開せずに読む。`PDMX.csv` に矛盾、重複、ライセンス、MIDI の場所の列が無ければ止める。J-POP 候補の一覧は持たないので、題名やタグに日本語の文字か `pipeline/pdmx.py` の語がある曲は、すべて候補とみなす。取り直しでライセンスが商用でなくなった音は、商用側の原音から消す。
+非商用に限る Freesound の音と、PDMX の書庫は、非商用 Volume に置く。手元では `data-noncommercial/` になる。PDMX から商用側へ書くのは、商用の曲の発音の位置の格子（`commercial/stage2/pdmx-grids.npz`）だけである。書庫は展開せずに読む。`PDMX.csv` に矛盾、重複、ライセンス、MIDI の場所の列が無ければ止める。作曲者は `pipeline/pd_composers.py` の許可リストで通す。J-POP 候補の一覧は持たないので、題名やタグに日本語の文字か `pipeline/pdmx.py` の語がある曲は、すべて候補とみなす。取り直しでライセンスが商用でなくなった音は、商用側の原音から消す。
 
 合格判定の歌詞は、`pipeline/eval_phrases.json` の自作 60 文である。学習の楽譜には入れない。つくよみちゃんで `commercial/eval-renders` にレンダリングし、50 文以上で CER を見る。
 

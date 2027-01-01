@@ -1,8 +1,9 @@
 """PDMX から、商用利用できる曲のリズムだけを取る。
 
 商用側に入れる条件は次の全部。ライセンスの矛盾が無い、重複を除いた曲、
-パブリックドメイン表示か CC0、J-POP 候補でない。表に判定の列が無ければ止める。
-取るのは発音の位置だけで、音の高さと曲名は残さない。
+パブリックドメイン表示か CC0、作曲者の著作権が切れていると確かめられる、
+J-POP 候補でない。権利表示には既存曲の採譜も混ざるので、作曲者の許可リストで通す。
+表に判定の列が無ければ止める。取るのは発音の位置だけで、音の高さと曲名は残さない。
 """
 from __future__ import annotations
 
@@ -16,27 +17,26 @@ from pathlib import Path
 import numpy as np
 
 from pipeline.loops import BANDS, STEPS
+from pipeline.pd_composers import death_year
 from pipeline.rights import COMMERCIAL, NONCOMMERCIAL, assign_split
 
 # 候補の一覧は持たないので、迷う曲は J-POP 候補とみなして非商用へ倒す。
 JAPANESE_CHARS = re.compile("[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]")
-JPOP_WORDS = (
-    "anime",
-    "vocaloid",
-    "j-pop",
-    "jpop",
-    "j-rock",
-    "jrock",
-    "japan",
-    "idol",
-    "city pop",
-    "citypop",
-    "enka",
-    "touhou",
-    "ghibli",
-    "miku",
+JPOP_WORDS = re.compile(
+    # anime は accompaniment の中にもあるので、前が英字のものと animent は除く。
+    r"(?<![a-z])anime(?!nt)|vocaloid|utaite|hatsune|miku|j[- ]?pop|j[- ]?rock|japan|idol|city ?pop|enka|touhou|ghibli"
 )
-TEXT_COLUMNS = ("title", "song_name", "subtitle", "composer_name", "artist_name", "publisher", "genres", "tags")
+TEXT_COLUMNS = (
+    "title",
+    "song_name",
+    "subtitle",
+    "composer_name",
+    "artist_name",
+    "publisher",
+    "genres",
+    "tags",
+    "groups",
+)
 PUBLIC_DOMAIN = re.compile(r"publicdomain|public domain|cc-?zero|cc0", re.IGNORECASE)
 GRID_BARS = 8
 GRID_LIMIT = 2000
@@ -49,9 +49,25 @@ def _truthy(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes"}
 
 
+def _byte_of(char: str) -> int:
+    if ord(char) < 256:
+        return ord(char)
+    try:
+        return char.encode("cp1252")[0]
+    except UnicodeEncodeError:
+        return ord("?")
+
+
+def repair_mojibake(text: str) -> str:
+    """UTF-8 を latin-1 や cp1252 として読んだ文字列を読み直す。PDMX.csv の日本語はこの形になる。"""
+    return bytes(_byte_of(char) for char in text).decode("utf-8", errors="replace")
+
+
 def looks_jpop(row: dict) -> bool:
-    text = " ".join(str(row.get(column) or "") for column in TEXT_COLUMNS).lower()
-    return bool(JAPANESE_CHARS.search(text)) or any(word in text for word in JPOP_WORDS)
+    raw = " ".join(str(row.get(column) or "") for column in TEXT_COLUMNS)
+    # 読み直す前と後の両方を見る。どちらかが当たれば候補にする。
+    text = f"{raw} {repair_mojibake(raw)}".lower()
+    return bool(JAPANESE_CHARS.search(text) or JPOP_WORDS.search(text))
 
 
 def split_rows(lines) -> dict[str, list[dict]]:
@@ -63,6 +79,7 @@ def split_rows(lines) -> dict[str, list[dict]]:
         ("重複の除去", {"subset:deduplicated"}),
         ("ライセンス", {"license", "license_url"}),
         ("MIDI の場所", {"mid"}),
+        ("作曲者", {"composer_name"}),
     )
     for label, names in required:
         if not columns & names:
@@ -77,6 +94,10 @@ def split_rows(lines) -> dict[str, list[dict]]:
             conflict = True
         license_text = f"{row.get('license') or ''} {row.get('license_url') or ''}"
         license_id = "CC0-1.0" if PUBLIC_DOMAIN.search(license_text) else "unknown"
+        composer = row.get("composer_name") or ""
+        # 文字化けしていない欄を読み直すと壊れるので、元の形と読み直した形の両方で引く。
+        if death_year(composer) is None and death_year(repair_mojibake(composer)) is None:
+            license_id = "unknown"
         split = assign_split(
             license_id=license_id,
             license_conflict=conflict,

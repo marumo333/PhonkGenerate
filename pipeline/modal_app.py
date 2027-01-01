@@ -25,7 +25,7 @@ EVALUATE_TIMEOUT = 7200
 CPU_TIMEOUT = 1800
 BENCH_TIMEOUT = 1800
 LLM_LORA_TIMEOUT = 2700
-LLM_EVAL_TIMEOUT = 1800
+LLM_EVAL_TIMEOUT = 3600
 # 見込みの秒。停止線の投影に使う。
 CHUNK_EXPECTED_SEC = 45 * 60 + 180
 DRY_CHUNK_EXPECTED_SEC = 600
@@ -197,7 +197,6 @@ def train_vocoder_chunk_a100(dry_run: bool = False) -> dict:
 )
 def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
     """ボコーダの塊のあと。歌唱の合格線は、まだ生成歌声が無いので見ない。"""
-    from pipeline.cost import STOP_USD
     from pipeline.paths import cost_ledger_path, progress_path
     from pipeline.production import VOCODER_MAX_STEPS, load_ledger, load_progress
 
@@ -205,7 +204,7 @@ def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
     progress = load_progress(progress_path(Path("/data"), dry_run=dry_run))
     steps = int((progress.get("vocoder") or {}).get("steps_done", 0))
     spent = float(load_ledger(cost_ledger_path(Path("/data"))).get("spent_usd", 0.0))
-    decision = "stop" if spent >= STOP_USD or steps >= VOCODER_MAX_STEPS else "continue"
+    decision = "stop" if steps >= VOCODER_MAX_STEPS else "continue"
     return {
         "decision": decision,
         "finished": steps >= VOCODER_MAX_STEPS,
@@ -215,53 +214,6 @@ def vocoder_cpu_evaluate(dry_run: bool = False) -> dict:
         "cer": "whisper-large-v3-turbo は、乾いた歌声が出てから使う",
         "rhythm": "ボコーダ単体では段階の合格にしない",
     }
-
-
-@app.function(
-    image=image,
-    scaledown_window=SCALEDOWN_WINDOW_SEC,
-    cpu=(1.0, 1.0),
-    memory=(4096, 8192),
-    timeout=86400,
-    volumes={"/data": commercial},
-)
-def orchestrate_vocoder() -> dict:
-    from pipeline.billing import CPU_RATE_2_8, BudgetExceeded, write_run_summary
-    from pipeline.cost import gpu_hour_rate
-
-    root = Path("/data")
-    budget = _budget()
-    chunks = []
-    decision = "continue"
-    evaluation = {}
-    try:
-        while decision == "continue":
-            budget.tick("orchestrate_vocoder")
-            chunk = budget.run(
-                "train_vocoder_chunk_a100",
-                "gpu",
-                rate=gpu_hour_rate("A100-40GB"),
-                timeout_sec=GPU_CHUNK_TIMEOUT,
-                expected_sec=CHUNK_EXPECTED_SEC,
-                call=train_vocoder_chunk_a100.remote,
-            )
-            chunks.append(chunk)
-            evaluation = budget.run(
-                "vocoder_cpu_evaluate", "cpu", rate=CPU_RATE_2_8, timeout_sec=CPU_TIMEOUT, call=vocoder_cpu_evaluate.remote
-            )
-            decision = evaluation["decision"]
-            if chunk.get("stopped") == "max-steps":
-                decision = "stop"
-    except BudgetExceeded as error:
-        print(f"[費用] {error}", flush=True)
-        decision = "stop"
-    finally:
-        budget.tick("orchestrate_vocoder")
-    summary = {"decision": decision, "chunks": chunks, "evaluation": evaluation, "status": "finished"}
-    commercial.reload()
-    write_run_summary(root, summary)
-    commercial.commit()
-    return summary
 
 
 @app.function(
@@ -624,12 +576,15 @@ def _read_rows(path: Path) -> list[dict]:
     volumes={"/data": commercial},
 )
 def llm_lora_h100(steps: int = 10, dry: bool = True) -> dict:
-    from pipeline.llm.lora_train import CANDIDATES, split_by_plan, train_lora
+    from pipeline.llm.lora_train import BASELINE, CANDIDATES, split_by_plan, train_lora
 
     commercial.reload()
     root = Path("/data/llm")
     suffix = "-dry" if dry else ""
     if not dry:
+        # 学習し直したら、前の重みの評価は使わない。
+        for name in (*CANDIDATES, BASELINE[0]):
+            (root / f"eval-report-{name}.json").unlink(missing_ok=True)
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
         if not isinstance(manifest.get("teacher"), dict):
             raise RuntimeError("本番の学習には、教師 JSONL を llm-ingest で取り込む")
@@ -673,6 +628,11 @@ def llm_eval_gpu(limit: int = 10, dry: bool = True) -> dict:
     targets.append((BASELINE[0], BASELINE[1], BASELINE[1], examples))
     reports = {}
     for name, source, model_id, shots in targets:
+        done = root / f"eval-report{suffix}-{name}.json"
+        # 本番は、途中で切れたら済んだ候補を飛ばして続ける。学習し直すと消える。
+        if not dry and done.exists():
+            reports[name] = json.loads(done.read_text(encoding="utf-8"))
+            continue
         tokenizer = load_candidate_tokenizer(model_id)
         # 基準は Hub の固定したコミット、A と B は学習して書き出したフォルダ。
         pin = {"revision": pinned_revision(model_id, Path("/data"))} if source == model_id else {}
@@ -681,7 +641,8 @@ def llm_eval_gpu(limit: int = 10, dry: bool = True) -> dict:
         ).to("cuda").eval()
         report = evaluate_items(items, predict=transformers_predictor(model, tokenizer, examples=shots))
         report.update({"candidate": name, "model": source})
-        write_eval(root / f"eval-report{suffix}-{name}.json", report)
+        write_eval(done, report)
+        commercial.commit()
         reports[name] = report
         del model
         torch.cuda.empty_cache()
@@ -945,7 +906,6 @@ def main(action: str = "stage1-smoke", steps: int = 20, plans: str = "", teacher
     from pipeline.production import run_preflight
 
     orchestrators = {
-        "train-vocoder-a100": lambda: orchestrate_vocoder.remote(),
         "bench-gpus": lambda: bench_gpus.remote(),
         "run-curriculum-dry": lambda: orchestrate_curriculum.remote(True),
         "run-curriculum": lambda: orchestrate_curriculum.remote(False),

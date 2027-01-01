@@ -137,6 +137,11 @@ class GeneratedSourceTest(unittest.TestCase):
         alternating = np.zeros((128, 3))
         alternating[::4, 0] = 1
         self.assertIsNone(degenerate_grid(alternating))
+        # 生成の種の先頭キックだけでは、低域が鳴ったことにしない。
+        seed_only = np.zeros((128, 3))
+        seed_only[0, 0] = 1
+        seed_only[::2, 1] = 1
+        self.assertIsNotNone(degenerate_grid(seed_only))
 
     def test_stage_five_does_not_borrow_stage_one_weights(self):
         with tempfile.TemporaryDirectory() as tmp:

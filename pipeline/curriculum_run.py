@@ -70,6 +70,17 @@ def run_curriculum(
         if stage in passed:
             stage += 1
             continue
+        # 段階 4 は段階 3 と同じ重みと判定なので、先に評価して、通れば学習しない。
+        if stage == 4 and not dry_run:
+            if not gate():
+                return stopped("cap-or-stop", stage=stage)
+            evaluated = evaluate(stage, dry_run)
+            spent = float(evaluated.get("spent_usd") or spent)
+            history.append({"stage": stage, "train": None, "eval": evaluated})
+            if evaluated.get("decision") == "advance":
+                mark(stage)
+                stage += 1
+                continue
         limit = pattern_chunks if pattern_chunks is not None and stage in PATTERN_STAGES else max_chunks
         decision = "continue"
         chunks = 0
@@ -77,6 +88,13 @@ def run_curriculum(
             if not gate():
                 return stopped("cap-or-stop", stage=stage)
             trained = train_stage(stage, dry_run)
+            # 下書きの学習中は、拡散の重みが無く合格しえないので、評価の費用を払わない。
+            if trained.get("draft_done") is False and not dry_run:
+                history.append({"stage": stage, "train": trained, "eval": None})
+                chunks += 1
+                if trained.get("stopped") == "max-steps":
+                    return stopped("max-steps", stage=stage)
+                continue
             evaluated = evaluate(stage, dry_run)
             spent = float(evaluated.get("spent_usd") or spent)
             decision = evaluated.get("decision", "continue")

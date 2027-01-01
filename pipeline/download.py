@@ -15,6 +15,7 @@ from pipeline.freesound import (
     license_id,
     preview_to_wav,
     preview_url,
+    FreesoundItemError,
 )
 from pipeline.fsio import atomic_path, atomic_write_bytes, atomic_write_text
 from pipeline.manifest import load_manifest, recorded_sha256, save_manifest, sha256_file, upsert
@@ -55,6 +56,8 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "PhonkGenerate-JP/0.1"})
     with atomic_path(dest) as part:
         with urllib.request.urlopen(request, timeout=120) as response:
+            if url.startswith("https://") and not response.geturl().startswith("https://"):
+                raise ValueError(f"https でない先へ転送された: {url}")
             with part.open("wb") as handle:
                 shutil.copyfileobj(response, handle, 1024 * 1024)
         digest = sha256_file(part)
@@ -65,12 +68,15 @@ def fetch(url: str, dest: Path, expected_sha256: str | None = None) -> str:
 
 def duration_seconds(path: Path) -> float | None:
     """長さを秒で返す。ffprobe が無ければ None。"""
+    # MP3 は形式を指定して、中身から別の解析器を選ばせない。
+    forced = ["-f", "mp3"] if path.suffix.lower() == ".mp3" else []
     try:
         raw = subprocess.check_output(
             [
                 "ffprobe",
                 "-v",
                 "error",
+                *forced,
                 "-show_entries",
                 "format=duration",
                 "-of",
@@ -157,6 +163,23 @@ def _label_fields(meta: dict, duration_sec: float | None) -> dict:
     return label
 
 
+def _block_item(manifest: dict, item_id: str, source_url: str, reason: str) -> None:
+    upsert(
+        manifest,
+        {
+            "id": item_id,
+            "source_url": source_url,
+            "license": None,
+            "sha256": None,
+            "split": NONCOMMERCIAL,
+            "stage": 1,
+            "status": "blocked",
+            "reason": reason,
+            "rhythm_judge": False,
+        },
+    )
+
+
 def _ingest_freesound(
     root: Path,
     manifest: dict,
@@ -210,9 +233,14 @@ def _ingest_freesound(
     preview = dest_dir / f"{item_id}.mp3"
     dest = dest_dir / f"{item_id}.wav"
     if not dest.exists():
-        if not preview.exists():
-            download_preview(preview_url(meta), preview)
-        preview_to_wav(preview, dest)
+        try:
+            if not preview.exists():
+                download_preview(preview_url(meta), preview)
+            preview_to_wav(preview, dest)
+        except (FreesoundItemError, subprocess.CalledProcessError) as error:
+            preview.unlink(missing_ok=True)
+            _block_item(manifest, item_id, source_url, f"取得か変換ができない: {type(error).__name__}")
+            return None
     duration = duration_seconds(dest)
     digest = sha256_file(dest)
     previous = recorded_sha256(target, item_id)
@@ -283,8 +311,12 @@ def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: 
     seen: set[int] = set()
     commercial_count = 0
     for sound in FREESOUND_SOUNDS:
-        meta = fetch_sound(int(sound["sound_id"]), key)
         seen.add(int(sound["sound_id"]))
+        try:
+            meta = fetch_sound(int(sound["sound_id"]), key)
+        except FreesoundItemError as error:
+            _block_item(manifest, sound["id"], sound["url"], str(error))
+            continue
         split = _ingest_freesound(
             root,
             manifest,
@@ -297,7 +329,12 @@ def _download_freesound(root: Path, manifest: dict, nc_root: Path, nc_manifest: 
         if split == COMMERCIAL:
             commercial_count += 1
     client = FreesoundClient()
-    for meta in _search_stage1_sounds(client, seen, FREESOUND_SCAN_CAP):
+    for index, meta in enumerate(_search_stage1_sounds(client, seen, FREESOUND_SCAN_CAP)):
+        # 途中で止まっても記録が残るように、ときどき台帳を保存する。
+        if index % 25 == 24:
+            save_manifest(root / "manifest.json", manifest)
+            if nc_manifest["items"]:
+                save_manifest(nc_root / "manifest.json", nc_manifest)
         if commercial_count >= FREESOUND_LOOP_CAP:
             break
         sound_id = int(meta["id"])

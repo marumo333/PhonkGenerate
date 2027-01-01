@@ -25,14 +25,12 @@ from pipeline.acoustic_phases import (
     next_acoustic_phase,
 )
 from pipeline.compile_cache import enable_compile_cache
-from pipeline.cost import STOP_USD
 from pipeline.diffusion import ShallowDiffusionAcoustic
 from pipeline.fsio import atomic_torch_save
 from pipeline.loops import decode_mono, onset_grid
-from pipeline.paths import cost_ledger_path, pdmx_grids_path, progress_path, train_dir
+from pipeline.paths import pdmx_grids_path, progress_path, train_dir
 from pipeline.production import (
     STRETCH_MINUTES,
-    load_ledger,
     load_progress,
     record_progress,
     save_ledger,
@@ -80,7 +78,9 @@ def train_pattern_stage(root: Path, stage: int, *, steps: int, container_started
             with np.load(cached, allow_pickle=False) as data:
                 songs = data["grids"]
             pdmx_songs = len(songs)
-            grids = np.concatenate([grids, songs])
+            # 自作のループが埋もれないように、PDMX の 3 分の 1 くらいまで繰り返す。
+            repeats = max(1, pdmx_songs // (3 * len(grids)))
+            grids = np.concatenate([np.tile(grids, (repeats, 1, 1)), songs])
         elif not dry_run:
             raise RuntimeError("段階 2 の PDMX の格子が無い")
     out = train_dir(root, dry_run=dry_run) / f"stage{stage}"
@@ -149,9 +149,6 @@ def train_acoustic_chunk(
     enable_cuda_math()
     frames = 32 if dry_run else 689
     batch_size = 2 if dry_run else 48
-    spent = float(load_ledger(cost_ledger_path(root)).get("spent_usd", 0.0))
-    if spent >= STOP_USD:
-        raise RuntimeError("80 ドルの投影停止を超えるので、音響の区間を始めない")
     state_path = progress_path(root, dry_run=dry_run)
     progress = load_progress(state_path)
     acoustic_state = progress.get("acoustic") or {"phase": "draft", "draft_steps": 0, "diffusion_steps": 0, "draft_done": False}

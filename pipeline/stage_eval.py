@@ -12,11 +12,10 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from pipeline.cost import STOP_USD
 from pipeline.eval_scores import MIN_PHRASES
 from pipeline.evaluate import beat_f_measure, detect_pitch, detect_tempo_beats
 from pipeline.fsio import atomic_write_json
-from pipeline.loops import BANDS, decode_mono, write_wav
+from pipeline.loops import BANDS, STEPS, decode_mono, write_wav
 from pipeline.manifest import sha256_file
 from pipeline.paths import cost_ledger_path, train_dir
 from pipeline.phonemes import label_frames
@@ -35,6 +34,7 @@ WHISPER_REV = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
 # パターンの判定で試すテンポ。1 ステップは学習の格子と同じ 16 分音符。
 EVAL_BPMS = (100.0, 120.0, 140.0)
 PATTERN_STEPS = 128
+LOW_BAR_SHARE_MIN = 0.5
 DRY_PHRASES = 2
 HOP_SEC = 512 / 44100
 
@@ -84,10 +84,8 @@ def pitch_hit_rate(heard: np.ndarray, expected: np.ndarray, *, cents: float = 50
 
 
 def evaluate_stage(root: Path, stage: int, *, dry_run: bool, transcribe=None) -> dict:
-    ledger = load_ledger(cost_ledger_path(root))
-    spent = float(ledger.get("spent_usd", 0.0))
-    if spent >= STOP_USD:
-        return {"stage": stage, "decision": "stop", "reason": "80 ドルの投影停止", "spent_usd": spent}
+    # 支出の判定は、呼び出し側が予約の前にする。ここの値には、この評価の予約も入っている。
+    spent = float(load_ledger(cost_ledger_path(root)).get("spent_usd", 0.0))
     train = train_dir(root, dry_run=dry_run)
     out = train / "eval" / f"stage{stage}"
     out.mkdir(parents=True, exist_ok=True)
@@ -174,10 +172,17 @@ def generate_grid(checkpoint: Path, steps: int) -> np.ndarray:
 
 
 def degenerate_grid(grid: np.ndarray) -> str | None:
-    """全部鳴る、全部鳴らない、全ステップが同じ出力は、拍が合っても合格にしない。"""
-    low = grid[:, 0]
-    if not np.any(low) or np.all(low > 0):
-        return "低域が全部鳴るか、一度も鳴らない"
+    """全部鳴る、低域がほとんど鳴らない、全ステップが同じ出力は、拍が合っても合格にしない。
+
+    先頭のキックは生成の種なので数えない。低域は半分以上の小節で鳴ること。
+    """
+    low = grid[:, 0].copy()
+    low[0] = 0
+    if np.all(low[1:] > 0):
+        return "低域が全部鳴る"
+    bars = [np.any(low[start : start + STEPS] > 0) for start in range(0, low.size, STEPS)]
+    if np.mean(bars) < LOW_BAR_SHARE_MIN:
+        return "低域が鳴る小節が少なすぎる"
     if np.all(grid == grid[0]):
         return "全ステップが同じ"
     return None

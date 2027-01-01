@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -30,8 +31,14 @@ LOOP_FILTER = 'license:"Creative Commons 0" duration:[1 TO 32]'
 # 現行の解析文書は bpm を載せる。ac_tempo は取れたときだけ使う。
 
 
+KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def api_key() -> str | None:
     key = os.environ.get("FREESOUND_API_KEY", "").strip()
+    # 改行などが混ざると、標準ライブラリの例外文に鍵が出る。値は出さずに止める。
+    if key and not KEY_SHAPE.fullmatch(key):
+        raise RuntimeError("FREESOUND_API_KEY の形が正しくない")
     return key or None
 
 
@@ -71,6 +78,10 @@ class _PreviewRedirects(urllib.request.HTTPRedirectHandler):
 
 def _open_preview(request, timeout):
     return urllib.request.build_opener(_PreviewRedirects).open(request, timeout=timeout)
+
+
+class FreesoundItemError(RuntimeError):
+    """1 件だけが取れない。ほかの音は続けて取る。"""
 
 
 class FreesoundClient:
@@ -128,7 +139,9 @@ class FreesoundClient:
                 if error.code in RETRY_STATUS and attempt + 1 < self.retries:
                     self.sleeper(min(8.0, 2.0**attempt))
                     continue
-                raise RuntimeError(f"Freesound API: HTTP {error.code}") from None
+                # 消えた音は、その 1 件だけを飛ばす。鍵や回数の誤りは全体を止める。
+                kind = FreesoundItemError if error.code in {404, 410} else RuntimeError
+                raise kind(f"Freesound API: HTTP {error.code}") from None
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError):
                 if attempt + 1 < self.retries:
                     self.sleeper(min(8.0, 2.0**attempt))
@@ -209,7 +222,7 @@ def preview_url(sound: dict) -> str:
     previews = sound.get("previews") or {}
     url = previews.get("preview-hq-mp3")
     if not url:
-        raise RuntimeError("HQ プレビューの URL が無い")
+        raise FreesoundItemError("HQ プレビューの URL が無い")
     return url
 
 

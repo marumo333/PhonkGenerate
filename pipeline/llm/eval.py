@@ -5,6 +5,7 @@ import json
 import time
 from pathlib import Path
 
+from pipeline.fsio import atomic_write_json
 from pipeline.llm.filters import _ngrams
 from pipeline.song_plan import validate_plan
 
@@ -123,5 +124,4 @@ def evaluate_items(items: list[dict], *, predict) -> dict:
 
 
 def write_eval(path: Path, report: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(path, report)

@@ -279,8 +279,6 @@ def train_vocoder_production(
         start = int(payload["step"])
     if start >= VOCODER_MAX_STEPS:
         return {"steps_done": start, "stopped": "max-steps"}
-    if float(load_ledger(cost_ledger_path(root)).get("spent_usd", 0.0)) >= STOP_USD:
-        raise RuntimeError("80 ドルの投影停止を超えるので、ボコーダの区間を始めない")
     deadline = began + (600.0 if dry_run else STRETCH_MINUTES * 60.0)
     step_limit = 2 if dry_run else (steps if steps is not None else VOCODER_MAX_STEPS - start)
     step_limit = min(step_limit, VOCODER_MAX_STEPS - start)

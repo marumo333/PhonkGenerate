@@ -17,6 +17,7 @@ from pipeline.loops import decode_mono
 CLIP_PEAK = 0.99
 SILENCE_RMS = 1e-4
 DURATION_TOL_SEC = 0.05
+MEASURED_SHARE_MIN = 0.5
 
 
 def midi_to_hz(note: int) -> float:
@@ -43,6 +44,7 @@ def judge_render(
     if abs(wav_sec - label_sec) > DURATION_TOL_SEC:
         reasons.append(f"長さがラベルと違う wav={wav_sec:.3f} label={label_sec:.3f}")
     pitch_errors = []
+    too_short = 0
     for label in labels["labels"]:
         # 子音の直後、次の音の先行発音より前を見る。
         anchor = float(label.get("vowel_sec", label["start_sec"]))
@@ -51,8 +53,9 @@ def judge_render(
         start = int(round(start_sec * sample_rate))
         end = int(round(end_sec * sample_rate))
         clip = audio[start:end]
+        # 短すぎる音は測れないだけで、不合格ではない。数だけ見る。
         if clip.size < sample_rate // 20:
-            reasons.append("音符が短すぎる: " + label["phoneme"])
+            too_short += 1
             continue
         f0, voiced = detect_pitch(clip, sample_rate)
         heard = f0[voiced]
@@ -65,7 +68,11 @@ def judge_render(
         pitch_errors.append(abs(float(cents)))
         if abs(cents) > pitch_tol_cents:
             reasons.append(f"音高が外れる {label['phoneme']} {cents:.1f} cent")
+    measured_share = 1.0 - too_short / len(labels["labels"]) if labels["labels"] else 0.0
+    if measured_share < MEASURED_SHARE_MIN:
+        reasons.append(f"音高を測れる音が少ない {measured_share:.2f}")
     return {
+        "measured_share": measured_share,
         "ok": not reasons,
         "reasons": reasons,
         "peak": peak,

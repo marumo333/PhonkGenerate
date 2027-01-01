@@ -34,7 +34,8 @@ class CurriculumResumeTest(unittest.TestCase):
             passed={VOCODER, 1, 2},
             mark=marked.append,
         )
-        self.assertEqual(trained, [3, 4, 5])
+        # 段階 4 は段階 3 の重みを先に評価して、通れば学習しない。
+        self.assertEqual(trained, [3, 5])
         self.assertEqual(marked, [3, 4, 5])
         self.assertEqual(vocoder, [])
         self.assertNotIn("stopped", report)
@@ -131,6 +132,98 @@ class PinnedRevisionTest(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class RoundTwoTest(unittest.TestCase):
+    def test_broken_key_is_not_printed(self):
+        import os
+        from unittest import mock
+
+        from pipeline.freesound import api_key
+
+        with mock.patch.dict(os.environ, {"FREESOUND_API_KEY": "abc\ndef"}):
+            with self.assertRaises(RuntimeError) as caught:
+                api_key()
+        self.assertNotIn("abc", str(caught.exception))
+
+    def test_short_notes_are_not_failures(self):
+        from pipeline.loops import write_wav
+        from pipeline.render_gate import judge_render
+
+        tone = (0.5 * np.sin(2 * np.pi * 440.0 * np.arange(44100) / 44100)).astype(np.float32)
+        long = {"phoneme": "ら", "start_sec": 0.0, "duration_sec": 0.5, "note": 69}
+        short = {"phoneme": "り", "start_sec": 0.6, "duration_sec": 0.12, "note": 69}
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "a.wav"
+            write_wav(wav, tone, 44100)
+            labels = {"duration_sec": 1.0, "labels": [long, short]}
+            self.assertEqual(judge_render(wav, labels, pitch_tol_cents=100)["reasons"], [])
+            labels["labels"] = [long, short, short]
+            self.assertFalse(judge_render(wav, labels, pitch_tol_cents=100)["ok"])
+
+    def test_draft_chunks_are_not_evaluated_and_stage_four_is_checked_first(self):
+        from pipeline.curriculum_run import VOCODER, run_curriculum
+
+        trained, evaluated = [], []
+        chunks = iter([{"draft_done": False}, {"draft_done": True}])
+
+        def train(stage, dry):
+            trained.append(stage)
+            return next(chunks)
+
+        run_curriculum(
+            prepare=lambda dry: {},
+            train_stage=train,
+            evaluate=lambda stage, dry: evaluated.append(stage) or {"decision": "advance"},
+            train_vocoder=lambda dry: {},
+            evaluate_vocoder=lambda dry: {},
+            dry_run=False,
+            max_chunks=5,
+            passed={VOCODER, 1, 2, 5},
+        )
+        self.assertEqual(trained, [3, 3])
+        self.assertEqual(evaluated, [3, 4])
+
+    def test_generation_stops_when_the_plan_closes(self):
+        import torch
+
+        from pipeline.llm.predict import _stop_at_plan
+
+        class Letters:
+            def decode(self, ids, skip_special_tokens=True):
+                return "".join(chr(int(i)) for i in ids)
+
+        criteria = _stop_at_plan(Letters(), 1)[0]
+        for text, done in (('x{"a": {"b": 1}', False), ('x{"a": {"b": 1}}', True), ("x}", False)):
+            ids = torch.tensor([[ord(c) for c in text]])
+            self.assertEqual(bool(criteria(ids, None)[0]), done, text)
+
+
+class PublicDomainComposerTest(unittest.TestCase):
+    def test_list_holds_only_composers_dead_for_over_a_century(self):
+        from pipeline.pd_composers import COMPOSERS, NAMES, PD_DEATH_YEAR_MAX, normalize_composer
+
+        self.assertEqual(PD_DEATH_YEAR_MAX, 1926)
+        self.assertTrue(all(year <= PD_DEATH_YEAR_MAX for year, _ in COMPOSERS))
+        self.assertTrue(all(normalize_composer(name) == name for name in NAMES))
+
+    def test_only_a_whole_known_name_passes(self):
+        from pipeline.pd_composers import death_year
+
+        for name in ("J.S. Bach", "Beethoven, Ludwig van", "Frédéric Chopin (1810-1849)", "Antonín Dvořák"):
+            self.assertIsNotNone(death_year(name), name)
+        for name in (
+            "",
+            "Traditional",
+            "Strauss",
+            "Joplin",
+            "Toby Fox",
+            "Bach arr. Smith",
+            "Mozart (arr. Smith)",
+            "Beethoven / Rihanna",
+            "Richard Strauss",
+        ):
+            self.assertIsNone(death_year(name), name)
+
+
 class PdmxRhythmTest(unittest.TestCase):
     HEADER = "mid,title,composer_name,genres,license_url,license_conflict,subset:deduplicated\n"
     PD = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -140,6 +233,8 @@ class PdmxRhythmTest(unittest.TestCase):
             f"./mid/{name}.mid,{title},{composer},{genre},{url},{conflict},{dedup}\n"
             for name, title, composer, genre, url, conflict, dedup in (
                 ("ok", "Minuet", "Bach", "classical", self.PD, "False", "True"),
+                ("modern", "Theme", "Toby Fox", "classical", self.PD, "False", "True"),
+                ("unknown", "Air", "Traditional", "folk", self.PD, "False", "True"),
                 ("jpop", "夜の歌", "x", "pop", self.PD, "False", "True"),
                 ("anime", "Theme", "x", "anime", self.PD, "False", "True"),
                 ("conflict", "Waltz", "x", "folk", self.PD, "True", "True"),
@@ -153,26 +248,39 @@ class PdmxRhythmTest(unittest.TestCase):
 
         split = split_rows(io.StringIO(self.rows()))
         self.assertEqual([row["mid"] for row in split["commercial"]], ["./mid/ok.mid"])
-        self.assertEqual(len(split["noncommercial"]), 4)
+        self.assertEqual(len(split["noncommercial"]), 6)
 
     def test_either_conflict_column_excludes_the_song(self):
         from pipeline.pdmx import split_rows
 
-        table = "mid,license_url,subset:no_license_conflict,subset:deduplicated\n" + "".join(
-            f"./mid/{name}.mid,{self.PD},{clean},True\n" for name, clean in (("ok", "True"), ("conflict", "False"))
+        table = "mid,composer_name,license_url,subset:no_license_conflict,subset:deduplicated\n" + "".join(
+            f"./mid/{name}.mid,Bach,{self.PD},{clean},True\n" for name, clean in (("ok", "True"), ("conflict", "False"))
         )
         self.assertEqual([row["mid"] for row in split_rows(io.StringIO(table))["commercial"]], ["./mid/ok.mid"])
+
+    def test_mojibake_japanese_is_still_japanese(self):
+        from pipeline.pdmx import looks_jpop
+
+        for title in ("夜に駆ける", "さくら", "ボカロ"):
+            for codec in ("latin-1", "cp1252"):
+                broken = title.encode("utf-8").decode(codec, errors="ignore")
+                self.assertTrue(looks_jpop({"title": broken}), (title, codec))
+        self.assertTrue(looks_jpop({"title": "夜の歌"}))
+        self.assertFalse(looks_jpop({"title": "Für Elise", "composer_name": "Antonín Dvořák"}))
+        self.assertFalse(looks_jpop({"title": "Waltz with piano accompaniment"}))
+        self.assertTrue(looks_jpop({"tags": "anime-piano"}))
+        self.assertTrue(looks_jpop({"groups": "J Pop covers"}))
 
     def test_missing_column_stops(self):
         from pipeline.pdmx import split_rows
 
         with self.assertRaisesRegex(RuntimeError, "重複の除去"):
-            split_rows(io.StringIO("mid,license_url,license_conflict\n"))
+            split_rows(io.StringIO("mid,composer_name,license_url,license_conflict\n"))
 
     def test_archive_is_read_without_writing_files(self):
         from pipeline.pdmx import commercial_grids
 
-        names = ("ok", "jpop", "anime", "conflict", "by-nc", "copy")
+        names = ("ok", "modern", "unknown", "jpop", "anime", "conflict", "by-nc", "copy")
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "PDMX.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:

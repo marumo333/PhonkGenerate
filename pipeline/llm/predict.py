@@ -27,6 +27,22 @@ def build_prompt(request: str, examples: list[dict] | None = None) -> str:
     return shots + request + "\n"
 
 
+def _stop_at_plan(tokenizer, prompt_length: int):
+    """最初の JSON が閉じたら生成を止める。学習しない基準は、続けて次の例を書く。"""
+    import torch
+    from transformers import StoppingCriteria, StoppingCriteriaList
+
+    class PlanClosed(StoppingCriteria):
+        def __call__(self, input_ids, scores, **kwargs):
+            last = tokenizer.decode(input_ids[0, -1:], skip_special_tokens=True)
+            done = "}" in last and parse_plan(
+                tokenizer.decode(input_ids[0, prompt_length:], skip_special_tokens=True)
+            ) is not None
+            return torch.full((input_ids.shape[0],), done, dtype=torch.bool, device=input_ids.device)
+
+    return StoppingCriteriaList([PlanClosed()])
+
+
 def transformers_predictor(model, tokenizer, *, examples: list[dict] | None = None):
     import torch
 
@@ -38,6 +54,7 @@ def transformers_predictor(model, tokenizer, *, examples: list[dict] | None = No
                 max_new_tokens=MAX_NEW_TOKENS,
                 do_sample=False,
                 pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
+                stopping_criteria=_stop_at_plan(tokenizer, batch["input_ids"].shape[1]),
             )
         text = tokenizer.decode(output[0, batch["input_ids"].shape[1] :], skip_special_tokens=True)
         return parse_plan(text)
