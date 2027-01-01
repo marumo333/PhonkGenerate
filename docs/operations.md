@@ -8,3 +8,12 @@
 - `main` の検査が落ちたら、すぐに直すか revert する。
 - 検査は `./scripts/check.sh`。GitHub Actions は `main` への push と手動実行で同じ検査を走らせる。
 - push 前にも走らせたいときは、任意で `./scripts/install-hooks.sh` を実行する。
+
+## Modal での学習
+
+学習の計画は [training-plan.md](training-plan.md)。
+
+- 学習を走らせる前に、Modal の予算上限を設定する。
+- 商用の Volume には、商用利用できるデータだけを上げる。
+- 非商用のデータとチェックポイントは、別の Volume に置く。
+- 本学習の前に、A100、H100、L4 で 10 分ずつの試行をする。試行は月額無料クレジット 30 ドルの範囲に収める。

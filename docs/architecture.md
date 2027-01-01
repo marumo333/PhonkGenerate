@@ -61,7 +61,7 @@ Phonk 条件の要素は必須とする。
 - 他モデルの MoE エキスパートは、構造が一致し再学習しない限り差し込めない。MoE は優先しない。
 - 「少し速く」のような修正は、保存した曲プランを直してから作り直す。
 
-各段の内部構造、サンプリング周波数、ボコーダの種類、パターンモデルの種類は **未決定**。曲プラン用 LLM の具体的なモデル名も **未決定**（大きさの目標だけ決まっている）。
+各段の内部構造、サンプリング周波数、パターンモデルの種類は **未決定**。曲プラン用 LLM の具体的なモデル名も **未決定**（大きさの目標だけ決まっている）。商用系統のボコーダは BigVGAN（MIT）の微調整とする。詳細は [training-plan.md](training-plan.md)。
 
 ## 学習
 
@@ -84,13 +84,13 @@ Phonk 条件の要素は必須とする。
 
 学習に使うのは、ライセンスがはっきりしたデータセットと自作音声だけ。参照曲の解析用音声は学習に入れない。
 
-学習は借りたクラウド GPU でよい。調査の「Mac」欄は保存と短い前処理の見積もりで、実機測定ではない。16GB での本格学習ができるかは、この見積もりだけでは決めない。
+学習は Modal 上の PyTorch で行う。本線の GPU は A100 40GB。計画、料金、見積もりは [training-plan.md](training-plan.md)。調査の「Mac」欄は保存と短い前処理の見積もりで、実機測定ではない。手元の 16GB M5 での学習は A100 よりおよそ 3〜10 倍遅い見込み（見積もり、未測定）なので、Mac は小さな試験と MLX 変換の確認に使う。
 
 いまの方針は、自前の小さな日本語特化モデル（歌唱データを時間単位で使う規模）と、J-POP 調および Phonk のカリキュラム。ACE-Step 規模で一から学習する案は、資源の面で実行できないとして外している。LoRA による微調整（曲 10〜100、GPU 16GB 以上）は予備および基準として残す。
 
-音響モデルは MLX で実装し、学習と微調整も MLX で行う。小さな学習は Mac でよい。大きな学習はクラウド GPU でもよい。その場合の重みを MLX へ移す手順は **TBD**。段階 3〜5 の歌唱モデルも、この前提で進める。パターンモデルの学習手順の細部は **TBD**。
+学習は Modal の PyTorch で行う。重みは safetensors で書き出し、同じ構造を MLX で実装し直して載せる。推論は MLX。段階 3〜5 の歌唱モデルも、この前提で進める。パターンモデルの学習手順の細部は **TBD**。本学習の見積もり対象は、およそ 50M パラメータの音響モデルと BigVGAN の微調整である。
 
-モデルのパラメータ数と学習の最適化手法は **未決定**。量子化の段階は下の推論の節。推論はユニファイドメモリ 16GB の Mac（M5）で動く前提で、大きさと演算を最初から決める。
+音響モデルの内部構造と学習の最適化手法は **未決定**。量子化の段階は下の推論の節。推論はユニファイドメモリ 16GB の Mac（M5）で動く前提で、大きさと演算を最初から決める。
 
 ## 推論
 
@@ -209,9 +209,9 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | 辞書上書きのファイル形式 | 未決定 |
 | 曲プラン用 LLM の具体名 | 未決定（1〜2B、4-bit、およそ 1GB は目標） |
 | 曲プラン JSON のスキーマ細部 | 未決定（必須項目は BPM、キー、セクション、コード、歌詞、ボーカルスタイル） |
-| 音響モデルの種類と大きさ | 未決定（メモリ目標はおよそ 0.5〜1GB） |
+| 音響モデルの種類と大きさ | 内部構造は未決定。本学習の見積もり対象はおよそ 50M。メモリ目標はおよそ 0.5〜1GB |
 | パターンモデルの種類 | 未決定（メモリ目標は 0.5GB 以下） |
-| ボコーダの種類 | 未決定（量子化しない。メモリ目標はおよそ 0.2GB） |
+| ボコーダの種類 | 商用系統は BigVGAN（MIT）の微調整。量子化しない。メモリ目標はおよそ 0.2GB。OpenVPI の NSF-HiFiGAN は非商用のため商用系統では使わない |
 | サンプル／DSP レンダラの実装 | 未決定。出典は [research/samples.md](research/samples.md) |
 | 歌詞エンコーダ用 LLM を別に使うか | 未決定。曲プラン用 LLM を使うことは決定 |
 | 量子化 | 段階は決定。参照を fp16 にするか bf16 にするか、group size、部品ごとの適用は TBD。音響は fp16 のあと 8-bit を確かめる。ボコーダは量子化しない。LLM は 4-bit が目標 |
@@ -220,7 +220,9 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 | macOS に残すメモリ余裕 | TBD。目標の余りはおよそ 4GB（未測定） |
 | 同時実行 | 手元では 1 本ずつ。サーバ／クラウドへ移す条件の細部は TBD |
 | SQLite のスキーマ | TBD |
-| クラウド学習の重みを MLX へ移す手順 | TBD |
+| クラウド学習の重みを MLX へ移す手順 | safetensors を書き出し、同じ構造を MLX で実装して載せる。数値一致の許容は TBD。詳細は [training-plan.md](training-plan.md) |
+| 学習のクラウドと GPU | Modal、PyTorch、本線は A100 40GB。試行のあとで時間と費用を計算し直す |
+| Modal の予算上限と Volume 名 | 実行前に予算上限を設定する。金額と Volume 名は TBD |
 | 生成のチャンク長 | TBD |
 | 各指標の数値合格線 | TBD |
 | 遅延目標の測定 | 未測定 |
@@ -239,6 +241,8 @@ C++（ggml / audio.cpp 系）には、次を両方満たしてから入る。
 - データセット調査: [research/datasets.md](research/datasets.md)
 - サンプル調査: [research/samples.md](research/samples.md)
 - Phonk 素材の権利: [research/phonk-sources.md](research/phonk-sources.md)
+- 学習計画: [training-plan.md](training-plan.md)
+- Modal の料金: https://modal.com/pricing
 - MLX `mlx.nn.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.nn.quantize.html
 - MLX `mlx.core.quantize`: https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.quantize.html
 - MLX Memory Management: https://ml-explore.github.io/mlx/build/html/python/memory_management.html
