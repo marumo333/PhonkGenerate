@@ -94,7 +94,15 @@ modal run pipeline/modal_app.py --action stage1-train --steps 20
 modal run pipeline/modal_app.py --action stage1-smoke
 ```
 
-商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 の商用学習は商用 Volume だけを使う。本学習の A100 ジョブは、この入口に含めていない。
+商用 Volume の名前は `phonkgenerate-commercial`。非商用 Volume の名前は `phonkgenerate-noncommercial`。段階 1 の商用学習は商用 Volume だけを使う。
+
+本学習の段階 1 は A100 で、起動の前に Lean と既知解答の試験を通す。この作業ではジョブを起動していない。
+
+```bash
+modal run --detach pipeline/modal_app.py --action train-stage1-a100
+```
+
+浅い拡散の音響モデルは `--action train-acoustic-a100`。ボコーダは `--action train-vocoder-a100`。どちらも段階の順と 85 ドル上限を見る。チェックポイントは商用 Volume の `/data/production/`。
 
 ## 手元の段階 1
 

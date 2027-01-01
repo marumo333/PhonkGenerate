@@ -6,7 +6,7 @@
 
 Freesound を取る prepare-stage1 は、Modal Secret `freesound` を読む。
 
-本学習の A100 ジョブは、費用の試行と planned_steps が決まるまで起動しない。
+本学習は A100。起動の前に、手元で Lean と既知解答の試験を通す。
 """
 from __future__ import annotations
 
@@ -95,6 +95,57 @@ def stage1_train(steps: int = 20) -> dict:
     return report
 
 
+@app.function(
+    image=image,
+    gpu="A100",
+    cpu=2.0,
+    memory=16384,
+    timeout=86400,
+    retries=modal.Retries(initial_delay=0.0, max_retries=10),
+    volumes={"/data": commercial},
+)
+def train_stage1_a100() -> dict:
+    from pipeline.train_production import train_stage1_production
+
+    report = train_stage1_production(Path("/data"))
+    commercial.commit()
+    return report
+
+
+@app.function(
+    image=image,
+    gpu="A100",
+    cpu=2.0,
+    memory=16384,
+    timeout=86400,
+    retries=modal.Retries(initial_delay=0.0, max_retries=10),
+    volumes={"/data": commercial},
+)
+def train_acoustic_a100() -> dict:
+    from pipeline.train_production import train_acoustic_production
+
+    report = train_acoustic_production(Path("/data"))
+    commercial.commit()
+    return report
+
+
+@app.function(
+    image=image,
+    gpu="A100",
+    cpu=2.0,
+    memory=16384,
+    timeout=86400,
+    retries=modal.Retries(initial_delay=0.0, max_retries=10),
+    volumes={"/data": commercial},
+)
+def train_vocoder_a100() -> dict:
+    from pipeline.train_production import train_vocoder_production
+
+    report = train_vocoder_production(Path("/data"))
+    commercial.commit()
+    return report
+
+
 @app.local_entrypoint()
 def main(action: str = "stage1-smoke", steps: int = 20):
     if action == "prepare-stage1":
@@ -103,5 +154,22 @@ def main(action: str = "stage1-smoke", steps: int = 20):
         print(stage1_smoke.remote())
     elif action == "stage1-train":
         print(stage1_train.remote(steps))
+    elif action == "train-stage1-a100":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(train_stage1_a100.remote())
+    elif action == "train-acoustic-a100":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(train_acoustic_a100.remote())
+    elif action == "train-vocoder-a100":
+        from pipeline.production import run_preflight
+
+        run_preflight(require_lean=True)
+        print(train_vocoder_a100.remote())
     else:
-        raise SystemExit("action は prepare-stage1 か stage1-smoke か stage1-train")
+        raise SystemExit(
+            "action は prepare-stage1 / stage1-smoke / stage1-train / train-stage1-a100 / train-acoustic-a100 / train-vocoder-a100"
+        )
