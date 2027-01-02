@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from pipeline.fsio import atomic_write_json
@@ -23,7 +24,7 @@ API_MODEL = "deepseek-flash"
 TERMS_URL = "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"
 TERMS_CHECKED_ON = "2027-01-01"
 TEACHER_LICENSE = "MIT"
-# 前の項目と同じ行がこの数以上ある項目は取り込まない。
+# 前のどれか 1 項目と同じ行がこの数以上ある項目は取り込まない。
 COPIED_LINES = 4
 TEACHER_ROUTES = ("modal-self-host", "deepseek-official-api", "grok-build")
 # 外のサービスを通す経路は、規約を確かめた日と URL が要る。
@@ -144,7 +145,8 @@ def parse_record(line: str):
 def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[dict], list[dict]]:
     pairs = []
     rejected = []
-    earlier_lines: set[str] = set()
+    # 行ごとに、その行を使った取り込み済みの項目。
+    used_by: dict[str, list[str]] = {}
     for record in records:
         if not _well_formed(record):
             rejected.append({"plan_id": None, "reasons": ["malformed-record"]})
@@ -166,12 +168,14 @@ def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[
                 rejected.append({"plan_id": plan_id, "reasons": ["lyrics-section-missing"]})
                 continue
             plan["lyrics"] = lyrics_text(plan, lyrics)
-            # 掛け声が 1 つ重なるのは許し、前の項目の歌詞をまとめて使い回した項目を落とす。
+            # 別々の項目と掛け声が 1 つずつ重なるのは許し、1 つの項目の歌詞をまとめて使い回した項目を落とす。
             lines = {line.strip() for line in plan["lyrics"].splitlines() if line.strip()}
-            if len(lines & earlier_lines) >= COPIED_LINES:
+            shared = Counter(other for line in lines for other in used_by.get(line, ()))
+            if shared and max(shared.values()) >= COPIED_LINES:
                 rejected.append({"plan_id": plan_id, "reasons": ["copied-lyrics"]})
                 continue
-            earlier_lines |= lines
+            for line in lines:
+                used_by.setdefault(line, []).append(plan_id)
         else:
             plan["lyrics"] = ""
         for item in requests:

@@ -141,16 +141,25 @@ class IngestTest(unittest.TestCase):
 class CopiedLyricsTest(unittest.TestCase):
     def test_lines_reused_across_plans_are_rejected(self):
         plan = {"vocal": True, "sections": [{"name": "verse"}]}
-        plans = {plan_id: plan for plan_id in ("a", "b", "c")}
+        plans = {plan_id: plan for plan_id in ("a", "b", "c", "d", "e")}
 
         def record(plan_id, lines):
             return {"plan_id": plan_id, "requests": [{"style": "casual", "text": plan_id}], "lyrics": {"verse": lines}}
 
         first = ["一の行です", "二の行です", "三の行です", "四の行です"]
+        second = ["五の行です", "六の行です", "七の行です", "八の行です"]
         pairs, rejected = records_to_pairs(
-            plans, [record("a", first), record("b", first), record("c", [*first[:3], "別の行です"])]
+            plans,
+            [
+                record("a", first),
+                record("b", first),
+                record("c", [*first[:3], "別の行です"]),
+                record("d", second),
+                # 2 つの項目と 2 行ずつ重なるだけなら通す。
+                record("e", [*first[:2], *second[:2]]),
+            ],
         )
-        self.assertEqual([pair["plan_id"] for pair in pairs], ["a", "c"])
+        self.assertEqual([pair["plan_id"] for pair in pairs], ["a", "c", "d", "e"])
         self.assertEqual(rejected, [{"plan_id": "b", "reasons": ["copied-lyrics"]}])
 
 
