@@ -245,12 +245,13 @@ def generate_file(
     send=_send,
 ) -> bool:
     """1 ファイルぶんを作る。済んでいれば False。"""
-    digest = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    inputs = json.dumps([system, plans], ensure_ascii=False, sort_keys=True)
+    digest = hashlib.sha256(inputs.encode("utf-8")).hexdigest()
     record_path = run_record_path(path)
     if path.exists() and record_path.exists():
-        # 作り直した曲プランに、古い出力を当てない。
-        if json.loads(record_path.read_text(encoding="utf-8")).get("plans_sha256") != digest:
-            raise RuntimeError(f"別の曲プランから作った出力がある。--out を変える: {path.name}")
+        # 曲プランか指示を直したら、古い出力を使い回さない。
+        if json.loads(record_path.read_text(encoding="utf-8")).get("input_sha256") != digest:
+            raise RuntimeError(f"別の曲プランか指示から作った出力がある。--out を変える: {path.name}")
         return False
     part = path.with_name(f"{path.name}.{digest[:12]}.part")
     # 応答したモデル名は、続きから作るときのために残す。
@@ -284,7 +285,7 @@ def generate_file(
             "model": API_MODEL,
             "route": "deepseek-official-api",
             "sha256": sha256_file(path),
-            "plans_sha256": digest,
+            "input_sha256": digest,
             "terms": {"checked_on": TERMS_CHECKED_ON, "url": TERMS_URL},
             "version_at_check": model_version,
             "response_models": sorted(set(models_path.read_text(encoding="utf-8").split())),

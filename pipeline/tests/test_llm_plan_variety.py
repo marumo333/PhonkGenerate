@@ -105,5 +105,7 @@ class StricterFilterTest(unittest.TestCase):
         self.assertIn("mood-missing", reasons)
         for request in ("明るく踊れる曲", "暗くて速い曲", "跳ねる感じで", "熱い曲", "強くてノれる曲"):
             self.assertNotIn("mood-missing", check_pair(request, plan), request)
-        for request in ("大切な曲", "勉強用の曲"):
+        for request in ("暗めの曲", "落ち着いた曲", "チルな曲", "切なげな曲", "ゆったりした曲"):
+            self.assertNotIn("mood-missing", check_pair(request, plan), request)
+        for request in ("大切な曲", "勉強用の曲", "BPM154くらいの曲がほしい"):
             self.assertIn("mood-missing", check_pair(request, plan), request)

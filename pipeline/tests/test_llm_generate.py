@@ -74,6 +74,16 @@ class GenerateTest(unittest.TestCase):
                 model_version=VERSION,
                 send=lambda body, key: self.fail("送らない"),
             )
+        with self.assertRaisesRegex(RuntimeError, "指示"):
+            generate.generate_file(
+                self.path,
+                PLANS,
+                key="dummy-key",
+                spend=self.spend(),
+                system="json 直した指示",
+                model_version=VERSION,
+                send=lambda body, key: self.fail("送らない"),
+            )
 
     def test_missing_items_are_asked_again_once(self):
         asked = []
