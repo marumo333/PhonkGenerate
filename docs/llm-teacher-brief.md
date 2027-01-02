@@ -2,7 +2,7 @@
 
 この文書の「手順」より前は、教師モデルに渡す指示の本文。教師は DeepSeek V4.1 Flash で、重みのライセンスは MIT。
 
-Claude、Gemini、Grok の出力は、LLM の学習データに使わない。各社の規約に触れる。コーディング用のエージェントに歌詞や依頼文を書かせて、教師データにしない。
+Claude、Gemini、Grok のモデルの出力は、LLM の学習データに使わない。各社の規約に触れる。コーディング用のエージェントに書かせるときは、モデルを DeepSeek V4.1 Flash に固定する。
 
 入力は `plans.jsonl`。各行は `plan_id` と `plan`。プランに仮の歌詞は入っていない。
 
@@ -75,6 +75,18 @@ python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-tea
 ```
 
 公式 API は版を指定できず、`deepseek-flash` の名前で呼ぶ。この名前は公式 API の経路でだけ受け、生成の日に確かめた版名と、応答のモデル名も検査する。自前ホストの `route` は `modal-self-host` で、版名の入ったモデル名を書く。実行記録が無いか、sha256 が合わないファイルは取り込まない。教師の出力の中の自己申告は、出所の証拠にしない。
+
+公式 API の代わりに、Grok Build でモデルの選択を DeepSeek V4.1 Flash に固定して書かせてもよい。API の鍵は要らない。この場合の決まりは次のとおり。
+
+- モデルの選択を自動にしない。別のモデルに任せる下請けも使わない。
+- この文書の「手順」より前を読ませ、`plans.jsonl` の順に 5 件ずつ書かせる。定型文を組み合わせるスクリプトで作らせない。
+- ファイル名は `teacher-00000-250.jsonl` の形にする。書き終えたら、選んだモデル名を渡して実行記録を残す。
+
+```bash
+python3 -c 'import sys; from pathlib import Path; from pipeline.llm.ingest import write_grok_build_record; write_grok_build_record(Path(sys.argv[1]).expanduser(), sys.argv[2])' <JSONL> <選んだモデル名>
+```
+
+この経路の出所は、モデルを選んだ人の申告に頼る。生成の費用は Grok Build の料金で、LLM の台帳には入らない。
 
 3. 取り込む。乾式で教師データを使うときは次。
 

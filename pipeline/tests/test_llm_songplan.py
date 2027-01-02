@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pipeline.llm.dataset import eval_prompts, load_eval_items, write_dataset
 from pipeline.manifest import sha256_file
-from pipeline.llm.ingest import check_run_record, ingest_teacher, run_record_path
+from pipeline.llm.ingest import check_run_record, ingest_teacher, run_record_path, write_grok_build_record
 from pipeline.llm.plans import export_plans
 from pipeline.llm.eval import evaluate_items, intent_pass
 from pipeline.llm.estimate import estimate_real_run
@@ -152,6 +152,13 @@ class RunRecordTest(unittest.TestCase):
                 path, route="deepseek-official-api", terms={"checked_on": "2027-01-02", "url": "https://example.com/terms"}
             )
             check_run_record(path)
+            write_run_record(path, route="grok-build")
+            with self.assertRaisesRegex(RuntimeError, "規約を確かめた日"):
+                check_run_record(path)
+            with self.assertRaisesRegex(RuntimeError, "DeepSeek V4.1 Flash"):
+                write_grok_build_record(path, "grok-5")
+            write_grok_build_record(path, "deepseek-v41-flash-1017")
+            self.assertEqual(check_run_record(path)["route"], "grok-build")
             write_run_record(path, route="cli-agent")
             with self.assertRaisesRegex(RuntimeError, "実行経路"):
                 check_run_record(path)
