@@ -159,6 +159,10 @@ class RunRecordTest(unittest.TestCase):
                 write_grok_build_record(path, "grok-5")
             write_grok_build_record(path, "deepseek-v41-flash-1017")
             self.assertEqual(check_run_record(path)["route"], "grok-build")
+            # 区切りの違う名前は、ほかの経路では受けない。
+            write_run_record(path, model="deepseek-v41-flash")
+            with self.assertRaisesRegex(RuntimeError, "DeepSeek V4.1 Flash"):
+                check_run_record(path)
             write_run_record(path, route="cli-agent")
             with self.assertRaisesRegex(RuntimeError, "実行経路"):
                 check_run_record(path)

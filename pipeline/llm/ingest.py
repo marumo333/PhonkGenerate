@@ -15,8 +15,9 @@ from pipeline.llm.filters import filter_rows
 from pipeline.manifest import sha256_file
 
 # 版名を限る。蒸留版などは、重みのライセンスが違うことがある。
-# Grok Build のモデル選択は、deepseek-v41-flash のように点や区切りの違う名前を出すことがある。
-TEACHER_MODEL = re.compile(r"(deepseek-ai/)?deepseek[- ]v4\.?1[- ]flash([- ]\d+)?", re.IGNORECASE)
+TEACHER_MODEL = re.compile(r"(deepseek-ai/)?deepseek-v4\.1-flash(-\d+)?", re.IGNORECASE)
+# Grok Build のモデル選択は、点や区切りの違う名前を出すことがある。この経路でだけ受ける。
+GROK_BUILD_MODEL = re.compile(r"(deepseek-ai/)?deepseek[- ]v4\.?1[- ]flash([- ]\d+)?", re.IGNORECASE)
 # 公式 API は版を指定できず、この名前だけを受ける。公式 API の経路でだけ認める。
 API_MODEL = "deepseek-flash"
 TERMS_URL = "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"
@@ -36,7 +37,7 @@ def run_record_path(path: Path) -> Path:
 
 def write_grok_build_record(path: Path, model: str) -> dict:
     """Grok Build でモデルを固定して書いた JSONL の実行記録を残す。モデル名は選んだ人の申告になる。"""
-    if not TEACHER_MODEL.fullmatch(model):
+    if not GROK_BUILD_MODEL.fullmatch(model):
         raise RuntimeError(f"教師のモデルが DeepSeek V4.1 Flash ではない: {model[:80]!r}")
     record = {
         "model": model,
@@ -56,7 +57,8 @@ def check_run_record(path: Path) -> dict:
     record = json.loads(record_path.read_text(encoding="utf-8"))
     model = str(record.get("model") or "")
     via_api = record.get("route") == "deepseek-official-api"
-    if not (TEACHER_MODEL.fullmatch(model) or (via_api and model == API_MODEL)):
+    pattern = GROK_BUILD_MODEL if record.get("route") == "grok-build" else TEACHER_MODEL
+    if not (pattern.fullmatch(model) or (via_api and model == API_MODEL)):
         raise RuntimeError(f"教師のモデルが DeepSeek V4.1 Flash ではない: {record_path.name}")
     if record.get("route") not in TEACHER_ROUTES:
         raise RuntimeError(f"教師の実行経路が分からない: {record_path.name}")
