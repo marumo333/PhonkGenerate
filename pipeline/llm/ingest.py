@@ -17,7 +17,7 @@ from pipeline.manifest import sha256_file
 # 版名を限る。蒸留版などは、重みのライセンスが違うことがある。
 TEACHER_MODEL = re.compile(r"(deepseek-ai/)?deepseek-v4\.1-flash(-\d+)?", re.IGNORECASE)
 # Grok Build のモデル選択は、点や区切りの違う名前を出すことがある。この経路でだけ受ける。
-GROK_BUILD_MODEL = re.compile(r"(deepseek-ai/)?deepseek[- ]v4\.?1[- ]flash([- ]\d+)?", re.IGNORECASE)
+GROK_BUILD_MODEL = re.compile(r"(deepseek-ai/)?deepseek[- ]v4[.-]?1[- ]flash([- ]\d+)?", re.IGNORECASE)
 # 公式 API は版を指定できず、この名前だけを受ける。公式 API の経路でだけ認める。
 API_MODEL = "deepseek-flash"
 TERMS_URL = "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"

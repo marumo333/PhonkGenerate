@@ -87,7 +87,7 @@ CC BY 4.0 https://doi.org/10.5281/zenodo.15571083
 
 ## 言語モデルの教師データ
 
-曲プラン LLM の学習データ（依頼文と歌詞）は、DeepSeek V4.1 Flash（重みは MIT）で作る。Claude、Gemini、Grok の出力は、学習データに使わない。各社の規約に触れる。Claude Code が書いてよいのはコードと文書だけで、歌詞や依頼文の学習データは書かない。教師は DeepSeek V4.1 Flash だけを受ける。版名の入ったモデル名を受け、公式 API の経路では `deepseek-flash` の名前も、生成の日に確かめた版名を記録した場合に受ける。生成には DeepSeek の公式 API か、次の段落の Grok Build を使う。公式の [API の規約](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) 4.2 は、出力を他のモデルの学習に使うことを認めている（2027-01-01 に確認）。確かめた日と URL は実行記録に書く。API へ送るのは指示書とプランだけで、個人の情報は含まない。
+曲プラン LLM の学習データ（依頼文と歌詞）は、DeepSeek V4.1 Flash（重みは MIT）で作る。Claude、Gemini、Grok の出力は、学習データに使わない。各社の規約に触れる。Claude Code が書いてよいのはコードと文書だけで、歌詞や依頼文の学習データは書かない。教師は DeepSeek V4.1 Flash だけを受ける。版名の入ったモデル名を受け、公式 API の経路では `deepseek-flash` の名前も、生成の日に確かめた版名を記録した場合に受ける。Grok Build の経路では、点や区切りの違う同じ版の名前も受ける。生成には DeepSeek の公式 API か、次の段落の Grok Build を使う。公式の [API の規約](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) 4.2 は、出力を他のモデルの学習に使うことを認めている（2027-01-01 に確認）。確かめた日と URL は実行記録に書く。API へ送るのは指示書とプランだけで、個人の情報は含まない。
 
 2027-01-02 の利用者の決定で、Grok Build（旧 Cursor）でモデルを DeepSeek V4.1 Flash に固定して書かせる経路も使う。[Cursor の規約](https://cursor.com/terms-of-service)（2026-09-03 版）は、出力の権利を利用者に渡す一方、1.5(v) で、サービスと競合するモデルの開発と学習に使うことを禁じる。このモデルは日本語の依頼を曲の設計にする小さいモデルで、コーディング支援のサービスとは競合しない、という読みで使う。この読みは開発を手伝う AI のもので、法律の専門家には確かめていない。
 

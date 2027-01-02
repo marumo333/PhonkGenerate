@@ -20,7 +20,7 @@
 
 | 役割 | モデル | ライセンス | 確認 |
 |---|---|---|---|
-| 教師 | DeepSeek V4.1 Flash。公式 API（`deepseek-flash`）か、モデルを固定した Grok Build で生成する | 重みは MIT。API の出力は規約 4.2 で学習に使える | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。生成は `pipeline/llm/generate.py` |
+| 教師 | DeepSeek V4.1 Flash。公式 API（`deepseek-flash`）か、モデルを固定した Grok Build で生成する | 重みは MIT。API の出力は規約 4.2 で学習に使える | 指示は [llm-teacher-brief.md](llm-teacher-brief.md)。公式 API の生成は `pipeline/llm/generate.py`、Grok Build の記録は `write_grok_build_record` |
 | LoRA 候補 A | `llm-jp/llm-jp-3-980m-instruct3` | Apache 2.0 | モデルカード |
 | LoRA 候補 B | `sbintuitions/sarashina2.2-0.5b-instruct-v0.1` | MIT | モデルカード |
 | 基準 C | 980m をそのまま few-shot | Apache 2.0 | 学習しない |

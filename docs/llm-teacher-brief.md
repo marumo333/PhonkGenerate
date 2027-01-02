@@ -83,7 +83,7 @@ python3 -m pipeline.llm.generate --plans /tmp/llm-plans.jsonl --out /tmp/llm-tea
 - ファイル名は `teacher-00000-250.jsonl` の形にする。書き終えたら、選んだモデル名を渡して実行記録を残す。
 
 ```bash
-python3 -c 'import sys; from pathlib import Path; from pipeline.llm.ingest import write_grok_build_record; write_grok_build_record(Path(sys.argv[1]).expanduser(), sys.argv[2])' <JSONL> <選んだモデル名>
+python3 -c 'import sys; from pathlib import Path; from pipeline.llm.ingest import write_grok_build_record; write_grok_build_record(Path(sys.argv[1]).expanduser(), sys.argv[2])' "<JSONL>" "<選んだモデル名>"
 ```
 
 この経路の出所は、モデルを選んだ人の申告に頼る。生成の費用は Grok Build の料金で、LLM の台帳には入らない。
