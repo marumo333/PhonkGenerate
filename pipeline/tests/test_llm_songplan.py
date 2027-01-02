@@ -8,7 +8,13 @@ from pathlib import Path
 
 from pipeline.llm.dataset import eval_prompts, load_eval_items, write_dataset
 from pipeline.manifest import sha256_file
-from pipeline.llm.ingest import check_run_record, ingest_teacher, run_record_path, write_grok_build_record
+from pipeline.llm.ingest import (
+    check_run_record,
+    ingest_teacher,
+    records_to_pairs,
+    run_record_path,
+    write_grok_build_record,
+)
 from pipeline.llm.plans import export_plans
 from pipeline.llm.eval import evaluate_items, intent_pass
 from pipeline.llm.estimate import estimate_real_run
@@ -130,6 +136,22 @@ class IngestTest(unittest.TestCase):
         self.assertFalse(manifest["modal_teacher_default"])
         self.assertTrue(manifest["eval_disjoint"])
         self.assertGreater(manifest["train_pairs"], 0)
+
+
+class CopiedLyricsTest(unittest.TestCase):
+    def test_lines_reused_across_plans_are_rejected(self):
+        plan = {"vocal": True, "sections": [{"name": "verse"}]}
+        plans = {plan_id: plan for plan_id in ("a", "b", "c")}
+
+        def record(plan_id, lines):
+            return {"plan_id": plan_id, "requests": [{"style": "casual", "text": plan_id}], "lyrics": {"verse": lines}}
+
+        first = ["一の行です", "二の行です", "三の行です", "四の行です"]
+        pairs, rejected = records_to_pairs(
+            plans, [record("a", first), record("b", first), record("c", [*first[:3], "別の行です"])]
+        )
+        self.assertEqual([pair["plan_id"] for pair in pairs], ["a", "c"])
+        self.assertEqual(rejected, [{"plan_id": "b", "reasons": ["copied-lyrics"]}])
 
 
 class RunRecordTest(unittest.TestCase):

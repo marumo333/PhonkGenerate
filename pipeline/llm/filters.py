@@ -59,6 +59,7 @@ MOOD_WORDS = (
     *("切ない", "切なく", "切なさ", "切なげ", "暗", "明る", "楽し", "熱い", "熱く", "熱め", "熱さ"),
     *("強い", "強く", "強め", "強さ", "静け", "踊", "跳ね", "揺れ", "揺ら"),
     *("穏やか", "前向き", "落ち着", "ゆったり", "爽やか", "さわやか", "ダーク", "チル", "緊張", "元気"),
+    *("にぎやか", "賑", "せわし", "忙しな", "のんびり", "軽い", "軽く", "軽快", "陽気", "盛り上", "ノリ"),
 )
 
 
@@ -190,7 +191,7 @@ def filter_rows(rows: list[dict], log_path: Path | None = None) -> tuple[list[di
     for row in rows:
         reasons = check_pair(row["request"], row["plan"], seen_requests=seen)
         if reasons:
-            rejected.append({"request": row["request"], "reasons": reasons})
+            rejected.append({"plan_id": row.get("plan_id"), "request": row["request"], "reasons": reasons})
         else:
             kept.append(row)
             seen.append(row["request"])

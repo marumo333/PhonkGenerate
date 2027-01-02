@@ -23,6 +23,8 @@ API_MODEL = "deepseek-flash"
 TERMS_URL = "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html"
 TERMS_CHECKED_ON = "2027-01-01"
 TEACHER_LICENSE = "MIT"
+# 前の項目と同じ行がこの数以上ある項目は取り込まない。
+COPIED_LINES = 4
 TEACHER_ROUTES = ("modal-self-host", "deepseek-official-api", "grok-build")
 # 外のサービスを通す経路は、規約を確かめた日と URL が要る。
 ROUTES_WITH_TERMS = ("deepseek-official-api", "grok-build")
@@ -142,6 +144,7 @@ def parse_record(line: str):
 def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[dict], list[dict]]:
     pairs = []
     rejected = []
+    earlier_lines: set[str] = set()
     for record in records:
         if not _well_formed(record):
             rejected.append({"plan_id": None, "reasons": ["malformed-record"]})
@@ -163,6 +166,12 @@ def records_to_pairs(plans: dict[str, dict], records: list[dict]) -> tuple[list[
                 rejected.append({"plan_id": plan_id, "reasons": ["lyrics-section-missing"]})
                 continue
             plan["lyrics"] = lyrics_text(plan, lyrics)
+            # 掛け声が 1 つ重なるのは許し、前の項目の歌詞をまとめて使い回した項目を落とす。
+            lines = {line.strip() for line in plan["lyrics"].splitlines() if line.strip()}
+            if len(lines & earlier_lines) >= COPIED_LINES:
+                rejected.append({"plan_id": plan_id, "reasons": ["copied-lyrics"]})
+                continue
+            earlier_lines |= lines
         else:
             plan["lyrics"] = ""
         for item in requests:
