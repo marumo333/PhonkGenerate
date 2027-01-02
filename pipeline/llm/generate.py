@@ -30,6 +30,7 @@ from pathlib import Path
 
 from pipeline.fsio import atomic_write_json, atomic_write_text
 from pipeline.llm.estimate import LLM_STOP_USD
+from pipeline.llm.hints import hint_for
 from pipeline.llm.ingest import (
     API_MODEL,
     TEACHER_MODEL,
@@ -173,7 +174,10 @@ def _send(body: bytes, key: str) -> dict:
 
 def request_batch(batch: list[tuple[str, dict]], *, key: str, spend: Spend, system: str, send=_send, sleep=time.sleep):
     """5 件ぶんを 1 回で頼む。戻り値は (受け取った項目, 応答のモデル名)。形が崩れた応答は空にする。"""
-    user = "\n".join(json.dumps({"plan_id": plan_id, "plan": plan}, ensure_ascii=False) for plan_id, plan in batch)
+    user = "\n".join(
+        json.dumps({"plan_id": plan_id, "plan": plan, "hint": hint_for(plan_id, plan)}, ensure_ascii=False)
+        for plan_id, plan in batch
+    )
     body = json.dumps(
         {
             "model": API_MODEL,
@@ -245,7 +249,8 @@ def generate_file(
     send=_send,
 ) -> bool:
     """1 ファイルぶんを作る。済んでいれば False。"""
-    inputs = json.dumps([system, plans], ensure_ascii=False, sort_keys=True)
+    hints = [hint_for(plan_id, plan) for plan_id, plan in plans]
+    inputs = json.dumps([system, plans, hints], ensure_ascii=False, sort_keys=True)
     digest = hashlib.sha256(inputs.encode("utf-8")).hexdigest()
     record_path = run_record_path(path)
     if path.exists() and record_path.exists():

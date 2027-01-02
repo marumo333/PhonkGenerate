@@ -246,8 +246,10 @@ def make_plan(prompt: str, *, seed: int = 0, lyrics: str | None = None) -> dict:
 
 
 def export_plans(count: int, path: Path, *, seed: int = 0) -> int:
-    """教師に渡すプランを JSONL に書く。各行は plan_id と plan。"""
+    """教師に渡すプランを JSONL に書く。各行は plan_id と plan と、書き方の指定 hint。"""
     import json
+
+    from pipeline.llm.hints import hint_for
 
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = make_plans(count, seed=seed)
@@ -256,7 +258,9 @@ def export_plans(count: int, path: Path, *, seed: int = 0) -> int:
             plan = dict(row["plan"])
             plan.pop("_mood", None)
             plan.pop("lyrics", None)
-            handle.write(json.dumps({"plan_id": f"p{seed}-{index:05d}", "plan": plan}, ensure_ascii=False) + "\n")
+            plan_id = f"p{seed}-{index:05d}"
+            line = {"plan_id": plan_id, "plan": plan, "hint": hint_for(plan_id, plan)}
+            handle.write(json.dumps(line, ensure_ascii=False) + "\n")
     return count
 
 
